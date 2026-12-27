@@ -43,6 +43,16 @@ jobs:
 
             - name: Set up Gradle cache
               uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+              with:
+                  # Manual runs are not on the default branch event, so allow cache writes.
+                  cache-read-only: false
+
+            # Native C++ (reanimated, worklets, sqlite, mmkv...) is most of the build time.
+            - name: Set up ccache
+              uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+              with:
+                  key: android-arm64
+                  max-size: 2G
 
             - name: Install dependencies
               run: npm ci
@@ -69,7 +79,16 @@ jobs:
                   CHATTERUI_BUILD_NUMBER: ${{ github.run_number }}
                   CHATTERUI_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
                   CHATTERUI_KEY_ALIAS: chatterui
-              run: ./android/gradlew -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+                  # Every library's CMake build honors these (CMake 3.17+).
+                  CMAKE_C_COMPILER_LAUNCHER: ccache
+                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+                  # NDK paths differ per run; let ccache match on content, not absolute paths.
+                  CCACHE_BASEDIR: ${{ github.workspace }}
+                  CCACHE_NOHASHDIR: 'true'
+                  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+              run: |
+                  ./android/gradlew -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+                  ccache --show-stats
 
             - name: Check signature
               run: |
