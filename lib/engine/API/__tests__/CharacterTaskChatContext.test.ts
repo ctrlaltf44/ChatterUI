@@ -25,6 +25,17 @@ jest.mock('@lib/state/Logger', () => ({
         warnToast: jest.fn(),
     },
 }))
+jest.mock('@lib/state/Summaries', () => ({
+    applySummaries: (messages: unknown[]) => ({ messages, summaryText: '', count: 0 }),
+    Summaries: {
+        db: {
+            query: {
+                chatFlags: jest.fn(async () => ({ use_summaries: false })),
+                list: jest.fn(async () => []),
+            },
+        },
+    },
+}))
 jest.mock('@lib/state/AuthorNotes', () => ({
     AuthorNotes: { db: { query: { activeForChat: jest.fn(async () => []) } } },
 }))

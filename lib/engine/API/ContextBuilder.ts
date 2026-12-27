@@ -7,6 +7,7 @@ import { ChatEntry } from '@lib/state/Chat'
 import { defaultSystemPromptFormat, InstructTokenCache, InstructType } from '@lib/state/Instructs'
 import { Logger } from '@lib/state/Logger'
 import { Lorebooks } from '@lib/state/Lorebooks'
+import { applySummaries, Summaries } from '@lib/state/Summaries'
 import { replaceMacros } from '@lib/state/Macros'
 import { mmkv } from '@lib/storage/MMKV'
 import { readBase64Async } from '@lib/utils/File'
@@ -51,6 +52,8 @@ export interface ContextBuilderParams {
     messageLoader?: MessageLoader
     standaloneTask?: StandaloneTaskContext
     sillyTavernGenerationType?: SillyTavernGenerationType
+    // Set by buildContext when the chat uses summaries.
+    summaryText?: string
 }
 
 type ContentTypes =
@@ -61,7 +64,28 @@ type ContentTypes =
 
 export type Message = { role: string; [x: string]: ContentTypes[] | string }
 
-export const buildContext = async (params: ContextBuilderParams) => {
+// Swaps summarized messages for their summary. chatTokenizer indexes into the full
+// list, so it is remapped to the original positions.
+const withSummaries = async (params: ContextBuilderParams): Promise<ContextBuilderParams> => {
+    if (!params.chatId || params.standaloneTask) return params
+    const flags = await Summaries.db.query.chatFlags(params.chatId)
+    if (!flags.use_summaries) return params
+    const summaries = await Summaries.db.query.list(params.chatId)
+    const applied = applySummaries(params.messages, summaries)
+    if (!applied.count) return params
+    const originalIndex = new Map(params.messages.map((message, index) => [message, index]))
+    Logger.info(`Summaries applied: ${applied.count}`)
+    return {
+        ...params,
+        messages: applied.messages,
+        summaryText: applied.summaryText,
+        chatTokenizer: (entry, index) =>
+            params.chatTokenizer(entry, originalIndex.get(entry) ?? index),
+    }
+}
+
+export const buildContext = async (rawParams: ContextBuilderParams) => {
+    const params = await withSummaries(rawParams)
     if (params.apiConfig.request.completionType.type === 'chatCompletions') {
         return await buildChatCompletionContext(params)
     } else {
@@ -97,6 +121,7 @@ export const buildChatCompletionContext = async ({
     messageLoader,
     standaloneTask,
     sillyTavernGenerationType,
+    summaryText,
 }: ContextBuilderParams) => {
     const delta = performance.now()
 
@@ -119,6 +144,7 @@ export const buildChatCompletionContext = async ({
             messageLoader,
             standaloneTask,
             sillyTavernGenerationType,
+            summaryText,
         })
     }
 
@@ -146,12 +172,18 @@ export const buildChatCompletionContext = async ({
               maxLength: maxLength,
           })
         : { text: '', length: 0, count: 0 }
-    const initial = systemPrompt + lorebookPrompt.text
+    const summaryBlock = formatSummaryBlock(summaryText)
+    const initial = systemPrompt + lorebookPrompt.text + summaryBlock
     const authorNotes = await loadAuthorNotes(character?.id, chatId, standaloneTask, (text) =>
         tokenizer(replaceMacrosInternal(text, instruct))
     )
+    const summaryLength = summaryBlock ? await tokenizer(summaryBlock) : 0
     let total_length =
-        systemPromptLength + lorebookPrompt.length + taskPromptLength + authorNotes.length
+        systemPromptLength +
+        lorebookPrompt.length +
+        taskPromptLength +
+        authorNotes.length +
+        summaryLength
     let first_message_reached = false
     if (includeLorebooks) Logger.info(`Lorebook entries injected: ${lorebookPrompt.count}`)
 
@@ -318,6 +350,7 @@ export const buildTextCompletionContext = async ({
     bypassContextLength,
     messageLoader,
     standaloneTask,
+    summaryText,
 }: ContextBuilderParams) => {
     const delta = performance.now()
     const useSuffix = false
@@ -344,12 +377,18 @@ export const buildTextCompletionContext = async ({
               maxLength: maxLength,
           })
         : { text: '', length: 0, count: 0 }
-    let payload = systemPrompt + lorebookPrompt.text
+    const summaryBlock = formatSummaryBlock(summaryText)
+    let payload = systemPrompt + lorebookPrompt.text + summaryBlock
     const authorNotes = await loadAuthorNotes(character?.id, chatId, standaloneTask, (text) =>
         tokenizer(formatTextNote(text, instruct))
     )
+    const summaryLength = summaryBlock ? await tokenizer(summaryBlock) : 0
     const payloadLength =
-        systemPromptLength + lorebookPrompt.length + taskPromptLength + authorNotes.length
+        systemPromptLength +
+        lorebookPrompt.length +
+        taskPromptLength +
+        authorNotes.length +
+        summaryLength
     if (includeLorebooks) Logger.info(`Lorebook entries injected: ${lorebookPrompt.count}`)
 
     // suffix must be delayed for example messages
@@ -490,6 +529,10 @@ const getMacroRules = (instruct: InstructType) => {
     // for expansion
     return data
 }
+
+// Legacy builders have no preset slot, so summaries sit after the system prompt and lore.
+const formatSummaryBlock = (summaryText?: string) =>
+    summaryText ? `\n[Summary of earlier conversation]\n${summaryText}\n[/Summary]\n` : ''
 
 // Text completion has no roles, so notes go in as system turns of the instruct format.
 const formatTextNote = (text: string, instruct: InstructType) =>

@@ -75,6 +75,8 @@ export const buildSillyTavernChatCompletionContext = async (params: ContextBuild
     const promptState = {
         settings: preset.settings,
         lorebookPrompt: rawLorebookPrompt,
+        summary: params.summaryText ?? '',
+        summaryPlaced: false,
         worldInfoBefore: formatWorldInfo(worldInfoBefore, preset.settings.wi_format),
         worldInfoAfter: formatWorldInfo(worldInfoAfter, preset.settings.wi_format),
         lastChatMessage: getLastChatMessage(messages),
@@ -104,6 +106,17 @@ export const buildSillyTavernChatCompletionContext = async (params: ContextBuild
         relativeMessages.push(createMessage(prompt.role ?? 'system', materialized, params))
     }
 
+    // Presets without a summary slot still get it, just before the chat history.
+    const summaryFallback =
+        promptState.summary && !promptState.summaryPlaced
+            ? [
+                  createMessage(
+                      'system',
+                      `[Summary of earlier conversation]\n${promptState.summary}`,
+                      params
+                  ),
+              ]
+            : []
     if (!params.standaloneTask) {
         const notes = await AuthorNotes.db.query.activeForChat(character?.id, params.chatId)
         absolutePrompts.push(...notes.map(authorNoteToPrompt))
@@ -111,7 +124,7 @@ export const buildSillyTavernChatCompletionContext = async (params: ContextBuild
 
     const taskMessages = taskPrompt ? [createRawMessage('system', taskPrompt, params)] : []
     const mandatoryLength = await countMessages(
-        [...relativeMessages, ...taskMessages],
+        [...relativeMessages, ...taskMessages, ...summaryFallback],
         tokenizer,
         completionFeats.contentName
     )
@@ -126,7 +139,10 @@ export const buildSillyTavernChatCompletionContext = async (params: ContextBuild
     const historyMessages = params.standaloneTask
         ? await buildHistoryMessages(params, mandatoryLength + absoluteLength)
         : chatHistoryInserted
-          ? await buildHistoryMessages(params, mandatoryLength + absoluteLength)
+          ? [
+                ...summaryFallback,
+                ...(await buildHistoryMessages(params, mandatoryLength + absoluteLength)),
+            ]
           : []
 
     const assembled = params.standaloneTask
@@ -237,6 +253,9 @@ const insertHistoryAtMarker = (
 type PromptState = {
     settings: Record<string, unknown>
     lorebookPrompt: string
+    summary: string
+    // True once a preset prompt used the summary via marker or macro.
+    summaryPlaced: boolean
     worldInfoBefore: string
     worldInfoAfter: string
     lastChatMessage: string
@@ -299,6 +318,7 @@ const expandPrompt = (
         description: character?.description ?? '',
         mesExamples: character?.mes_example ?? '',
         lorebook: promptState.lorebookPrompt,
+        summary: promptState.summary,
         system_prompt: systemPrompt ?? '',
         lastChatMessage: promptState.lastChatMessage,
         input: promptState.input,
@@ -316,6 +336,7 @@ const expandPrompt = (
         worldInfoBefore: promptState.worldInfoBefore,
         dialogueExamples: character?.mes_example ?? '',
         worldInfoAfter: promptState.worldInfoAfter,
+        summary: promptState.summary,
         main: prompt.content ?? '',
         jailbreak: prompt.content ?? '',
         nsfw: prompt.content ?? '',
@@ -342,6 +363,11 @@ const expandPrompt = (
         content = character.post_history_instructions
     }
 
+    if (
+        promptState.summary &&
+        (/{{summar(y|ies)}}/.test(content) || (prompt.marker && prompt.identifier === 'summary'))
+    )
+        promptState.summaryPlaced = true
     return replaceSillyTavernMacros(content, { ...macroValues, original })
 }
 
@@ -356,6 +382,7 @@ const replaceSillyTavernMacros = (
         description: string
         mesExamples: string
         lorebook: string
+        summary: string
         system_prompt: string
         lastChatMessage: string
         input: string
@@ -383,6 +410,8 @@ const replaceSillyTavernMacros = (
         { macro: /{{worldInfo}}/g, value: values.lorebook },
         { macro: /{{lorebook}}/g, value: values.lorebook },
         { macro: /{{lorebooks}}/g, value: values.lorebook },
+        { macro: /{{summary}}/g, value: values.summary },
+        { macro: /{{summaries}}/g, value: values.summary },
         { macro: /{{system_prompt}}/g, value: values.system_prompt },
         { macro: /{{original}}/g, value: values.original },
         { macro: /{{lastChatMessage}}/g, value: values.lastChatMessage },

@@ -124,6 +124,11 @@ export const chats = sqliteTable(
             .$onUpdateFn(() => Date.now()),
         name: text('name').notNull().default('New Chat'),
         scroll_offset: integer('scroll_offset', { mode: 'number' }).notNull().default(0),
+        // Send summaries in place of the messages they cover.
+        use_summaries: integer('use_summaries', { mode: 'boolean' }).notNull().default(true),
+        summary_notice_dismissed: integer('summary_notice_dismissed', { mode: 'boolean' })
+            .notNull()
+            .default(false),
     },
     (table) => [index('chats_character_modified_idx').on(table.character_id, table.last_modified)]
 )
@@ -465,6 +470,31 @@ export const modelDataRelations = relations(model_data, ({ one }) => ({
         references: [model_mmproj_links.mmproj_id],
     }),
 }))
+
+// SUMMARIES
+
+// Covers chat entries start..end (inclusive, by entry id). source_key records the
+// entry:swipe pairs it was made from, so edits and reswipes can be detected.
+export const chatSummaries = sqliteTable(
+    'chat_summaries',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+        chat_id: integer('chat_id', { mode: 'number' })
+            .notNull()
+            .references(() => chats.id, { onDelete: 'cascade' }),
+        content: text('content').notNull().default(''),
+        start_entry_id: integer('start_entry_id', { mode: 'number' }).notNull(),
+        end_entry_id: integer('end_entry_id', { mode: 'number' }).notNull(),
+        source_key: text('source_key').notNull().default(''),
+        enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+        created_at: integer('created_at', { mode: 'number' })
+            .notNull()
+            .$defaultFn(() => Date.now()),
+    },
+    (table) => [index('chat_summaries_chat_idx').on(table.chat_id)]
+)
+
+export type ChatSummaryType = typeof chatSummaries.$inferSelect
 
 // AUTHOR NOTES
 

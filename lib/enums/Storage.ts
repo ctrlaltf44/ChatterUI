@@ -11,4 +11,5 @@ export enum Storage {
     CharacterSearch = 'storage-character-search',
     ChatStyle = 'storage-chat-text-styling',
     LorebookSettings = 'lorebook-settings-storage',
+    SummarySettings = 'summary-settings-storage',
 }

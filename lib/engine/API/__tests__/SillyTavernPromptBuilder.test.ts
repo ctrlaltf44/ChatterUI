@@ -438,6 +438,46 @@ describe('SillyTavern prompt builder parity', () => {
         ])
     })
 
+    test('places the summary via macro, or before history when the preset has no slot', async () => {
+        const history = {
+            identifier: 'chatHistory',
+            name: 'History',
+            role: 'system',
+            marker: true,
+            injection_position: 0,
+        }
+        const withMacro = [
+            {
+                identifier: 'main',
+                name: 'Main',
+                role: 'system',
+                content: 'MAIN <recap>{{summary}}</recap>',
+                injection_position: 0,
+            },
+            history,
+        ]
+        const build = (prompts: Record<string, unknown>[]) =>
+            buildSillyTavernChatCompletionContext({
+                ...makeParams({
+                    prompts: prompts,
+                    order: prompts.map((prompt) => ({
+                        identifier: prompt.identifier as string,
+                        enabled: true,
+                    })),
+                }),
+                summaryText: 'EARLIER EVENTS',
+            })
+
+        expect((await build(withMacro))?.map((message) => message.content)).toEqual([
+            'MAIN <recap>EARLIER EVENTS</recap>',
+            'LATEST USER TURN',
+        ])
+        expect((await build([withMacro[0], history].slice(1)))?.map((m) => m.content)).toEqual([
+            '[Summary of earlier conversation]\nEARLIER EVENTS',
+            'LATEST USER TURN',
+        ])
+    })
+
     test('skips prompts whose injection trigger does not include normal generation', async () => {
         const prompts = [
             {
