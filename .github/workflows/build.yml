@@ -1,7 +1,7 @@
 name: Release APK
 
 # Press "Run workflow" in the Actions tab to build a signed arm64 APK and
-# publish it to the public releases repo that Obtainium watches.
+# publish it as a release of this repo, which Obtainium watches.
 on:
     workflow_dispatch:
         inputs:
@@ -15,14 +15,11 @@ on:
                 default: false
 
 permissions:
-    contents: read
+    contents: write
 
 concurrency:
     group: release
     cancel-in-progress: false
-
-env:
-    RELEASE_REPO: ctrlaltf44/ChatterUI-releases
 
 jobs:
     release:
@@ -86,7 +83,7 @@ jobs:
 
             - name: Publish release
               env:
-                  GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+                  GH_TOKEN: ${{ github.token }}
                   NOTES: ${{ inputs.notes }}
               run: |
                   VERSION="0.9.10-bb.${{ github.run_number }}"
@@ -96,6 +93,7 @@ jobs:
                   BODY="${NOTES:-Build ${{ github.run_number }}}"
                   BODY="$BODY"$'\n\n'"Source commit: ${GITHUB_SHA::8}"
                   gh release create "$TAG" "$APK" \
-                      --repo "$RELEASE_REPO" \
+                      --repo "$GITHUB_REPOSITORY" \
+                      --target "$GITHUB_SHA" \
                       --title "ChatterUI $VERSION" \
                       --notes "$BODY"

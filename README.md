@@ -6,7 +6,10 @@ ChatterUI is a native mobile frontend for chatting with characters and assistant
 
 ## Releases
 
-Signed arm64 APKs are published to [ctrlaltf44/ChatterUI-releases](https://github.com/ctrlaltf44/ChatterUI-releases). Point [Obtainium](https://github.com/ImranR98/Obtainium) at that repo to get updates. Builds use the app ID `com.BB.chatterui`, so they install alongside official ChatterUI.
+Signed arm64 APKs are published on this repo's [releases page](https://github.com/ctrlaltf44/ChatterUI/releases). To get updates with [Obtainium](https://github.com/ImranR98/Obtainium), add `https://github.com/ctrlaltf44/ChatterUI` as an app. Builds use the app ID `com.BB.chatterui`, so they install alongside official ChatterUI.
+
+Signing certificate SHA-256:
+`90:66:E2:10:47:FF:D7:35:FD:15:FE:08:E4:63:72:8B:89:87:55:E3:0D:B4:61:AB:2D:3B:6B:D3:7B:95:C9:15`
 
 To publish a build, run the **Release APK** workflow from the Actions tab.
 
@@ -20,7 +23,7 @@ To publish a build, run the **Release APK** workflow from the Actions tab.
 
 ## Installation
 
-Download the latest Android APK from the [releases page](https://github.com/Vali-98/ChatterUI/releases/latest).
+Download the latest Android APK from the [releases page](https://github.com/ctrlaltf44/ChatterUI/releases/latest).
 
 iOS builds are not currently provided.
 
@@ -60,7 +63,7 @@ Providers such as Groq or Infermatic can be used when they expose compatible end
 Install the exact locked dependency set and start an Android development build:
 
 ```sh
-git clone https://github.com/Vali-98/ChatterUI.git
+git clone https://github.com/ctrlaltf44/ChatterUI.git
 cd ChatterUI
 npm ci
 npm run dev:android
