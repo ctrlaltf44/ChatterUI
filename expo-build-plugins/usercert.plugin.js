@@ -1,6 +1,6 @@
 /**
- * Installs the restrictive network security policy. Despite the legacy file
- * name, user-installed certificate authorities are deliberately not trusted.
+ * Installs assets/xml/network_security_config.xml: cleartext allowed for LAN
+ * backends, and user-installed CAs trusted for self-signed servers.
  */
 
 const { Paths } = require('@expo/config-plugins/build/android')

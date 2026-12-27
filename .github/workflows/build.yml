@@ -1,19 +1,33 @@
-name: CI and Build
+name: Release APK
 
+# Press "Run workflow" in the Actions tab to build a signed arm64 APK and
+# publish it to the public releases repo that Obtainium watches.
 on:
-    pull_request:
-    push:
-        branches:
-            - master
-            - dev
+    workflow_dispatch:
+        inputs:
+            notes:
+                description: Release notes (optional)
+                required: false
+                default: ''
+            skip_verify:
+                description: Skip typecheck/lint/tests
+                type: boolean
+                default: false
 
 permissions:
     contents: read
 
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+env:
+    RELEASE_REPO: ctrlaltf44/ChatterUI-releases
+
 jobs:
-    verify:
+    release:
         runs-on: ubuntu-latest
-        timeout-minutes: 30
+        timeout-minutes: 75
         steps:
             - name: Check out repository
               uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -24,40 +38,64 @@ jobs:
                   node-version-file: .nvmrc
                   cache: npm
 
-            - name: Use the locked npm version
-              run: npm install --global npm@10.9.2 && test "$(npm --version)" = "10.9.2"
+            - name: Set up Java
+              uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+              with:
+                  distribution: temurin
+                  java-version: '17'
+
+            - name: Set up Gradle cache
+              uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
 
             - name: Install dependencies
               run: npm ci
 
             - name: Verify
-              run: npm run verify
+              if: ${{ !inputs.skip_verify }}
+              run: npm run typecheck && npm run lint && npm test
 
-    trigger-build:
-        if: github.event_name == 'push'
-        needs: verify
-        runs-on: ubuntu-latest
-        timeout-minutes: 25
-        steps:
-            - name: Connect Tailscale
-              uses: tailscale/github-action@84a3f23bb4d843bcf4da6cf824ec1be473daf4de # v3.2.3
-              with:
-                  oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-                  oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-                  tags: tag:chatterui-cd
-
-            - name: Trigger production build
-              if: github.ref == 'refs/heads/master'
+            - name: Restore signing key
               env:
-                  BUILD_API: ${{ secrets.TS_BUILD_API }}
+                  KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
               run: |
-                  test -n "$BUILD_API"
-                  curl --fail-with-body --no-progress-meter --connect-timeout 15 --max-time 1200 --retry 3 --retry-delay 5 --retry-all-errors --request GET "$BUILD_API"
+                  test -n "$KEYSTORE_BASE64"
+                  echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+                  echo "CHATTERUI_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-            - name: Trigger development build
-              if: github.ref == 'refs/heads/dev'
+            - name: Generate Android project
               env:
-                  BUILD_API: ${{ secrets.TS_BUILD_DEV_API }}
+                  CHATTERUI_BUILD_NUMBER: ${{ github.run_number }}
+              run: npx expo prebuild --platform android --no-install
+
+            - name: Build release APK
+              env:
+                  CHATTERUI_BUILD_NUMBER: ${{ github.run_number }}
+                  CHATTERUI_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+                  CHATTERUI_KEY_ALIAS: chatterui
+              run: ./android/gradlew -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+
+            - name: Check signature
               run: |
-                  test -n "$BUILD_API"
-                  curl --fail-with-body --no-progress-meter --connect-timeout 15 --max-time 1200 --retry 3 --retry-delay 5 --retry-all-errors --request GET "$BUILD_API"
+                  APK=android/app/build/outputs/apk/release/app-release.apk
+                  APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+                  "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+                  if grep -q 'CN=Android Debug' "$RUNNER_TEMP/certs.txt"; then
+                      echo "APK is signed with the debug key, refusing to publish" >&2
+                      exit 1
+                  fi
+
+            - name: Publish release
+              env:
+                  GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+                  NOTES: ${{ inputs.notes }}
+              run: |
+                  VERSION="0.9.10-bb.${{ github.run_number }}"
+                  TAG="v$VERSION"
+                  APK="$RUNNER_TEMP/ChatterUI-$VERSION-arm64.apk"
+                  cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+                  BODY="${NOTES:-Build ${{ github.run_number }}}"
+                  BODY="$BODY"$'\n\n'"Source commit: ${GITHUB_SHA::8}"
+                  gh release create "$TAG" "$APK" \
+                      --repo "$RELEASE_REPO" \
+                      --title "ChatterUI $VERSION" \
+                      --notes "$BODY"

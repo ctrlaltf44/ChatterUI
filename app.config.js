@@ -1,11 +1,18 @@
 const IS_DEV = process.env.APP_VARIANT === 'development'
+// CI release builds set these so every build is a newer version for Obtainium.
+const BUILD_NUMBER = Number.parseInt(process.env.CHATTERUI_BUILD_NUMBER ?? '', 10)
+const BASE_VERSION = '0.9.10'
+const VERSION = Number.isSafeInteger(BUILD_NUMBER)
+    ? `${BASE_VERSION}-bb.${BUILD_NUMBER}`
+    : BASE_VERSION
+const VERSION_CODE = Number.isSafeInteger(BUILD_NUMBER) ? 1000 + BUILD_NUMBER : 11
 
 module.exports = {
     expo: {
         name: IS_DEV ? 'ChatterUI (DEV)' : 'ChatterUI',
         newArchEnabled: true,
         slug: 'ChatterUI',
-        version: '0.9.10',
+        version: VERSION,
         orientation: 'default',
         icon: './assets/images/icon.png',
         scheme: 'chatterui',
@@ -18,11 +25,11 @@ module.exports = {
                 tinted: './assets/images/icon.png',
             },
             supportsTablet: true,
-            package: IS_DEV ? 'com.Vali98.ChatterUIDev' : 'com.Vali98.ChatterUI',
-            bundleIdentifier: IS_DEV ? 'com.Vali98.ChatterUIDev' : 'com.Vali98.ChatterUI',
+            package: IS_DEV ? 'com.BB.chatterui.dev' : 'com.BB.chatterui',
+            bundleIdentifier: IS_DEV ? 'com.BB.chatterui.dev' : 'com.BB.chatterui',
         },
         android: {
-            versionCode: 11,
+            versionCode: VERSION_CODE,
             adaptiveIcon: {
                 foregroundImage: './assets/images/adaptive-icon-foreground.png',
                 backgroundImage: './assets/images//adaptive-icon-background.png',
@@ -30,7 +37,7 @@ module.exports = {
                 backgroundColor: '#000',
             },
             edgeToEdgeEnabled: true,
-            package: IS_DEV ? 'com.Vali98.ChatterUIDev' : 'com.Vali98.ChatterUI',
+            package: IS_DEV ? 'com.BB.chatterui.dev' : 'com.BB.chatterui',
             userInterfaceStyle: 'dark',
             permissions: [
                 'android.permission.FOREGROUND_SERVICE',
@@ -55,8 +62,8 @@ module.exports = {
                 {
                     android: {
                         largeHeap: true,
-                        // Localhost exceptions are defined narrowly in network_security_config.
-                        usesCleartextTraffic: false,
+                        // LAN backends (koboldcpp etc.) need plain HTTP; see network_security_config.
+                        usesCleartextTraffic: true,
                         enableProguardInReleaseBuilds: true,
                         enableShrinkResourcesInReleaseBuilds: true,
                         useLegacyPackaging: true,
@@ -101,6 +108,7 @@ module.exports = {
             'expo-image',
             './expo-build-plugins/bgactions.plugin.js',
             './expo-build-plugins/usercert.plugin.js',
+            './expo-build-plugins/releasesigning.plugin.js',
         ],
         experiments: {
             typedRoutes: true,
