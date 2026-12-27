@@ -1,4 +1,6 @@
-import { useTextFilterStore } from '@lib/hooks/TextFilter'
+import { applyRegexScripts, useTextFilterStore } from '@lib/hooks/TextFilter'
+import { MacroVariables } from '@lib/state/MacroVariables'
+import { applyMacroFunctions } from '@lib/utils/MacroFunctions'
 
 export type Macro = {
     macro: string | RegExp
@@ -19,13 +21,6 @@ const getDefaultMacros = () => {
         { macro: '{{weekday}}', value: weekday[time.getDay()] },
     ]
 
-    const filterState = useTextFilterStore.getState()
-    if (!filterState.sendFilteredText) {
-        rules = [
-            ...rules,
-            ...filterState.filter.map((item) => ({ macro: new RegExp(item, 'gi'), value: '' })),
-        ]
-    }
     return rules
 }
 
@@ -36,5 +31,13 @@ export const replaceMacroBase = (
     let newtext: string = text
     const rules = [...getDefaultMacros(), ...(options?.extraMacros ?? [])]
     for (const rule of rules) newtext = newtext.replaceAll(rule.macro, rule.value)
+    newtext = applyMacroFunctions(newtext, {
+        variables: MacroVariables,
+        pickSeed: `${MacroVariables.scopeId ?? ''}`,
+    })
+    const filterState = useTextFilterStore.getState()
+    if (!filterState.sendFilteredText) {
+        newtext = applyRegexScripts(newtext, 'prompt', filterState.scripts).result
+    }
     return newtext
 }

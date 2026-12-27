@@ -1,0 +1,1 @@
+ALTER TABLE `instructs` ADD `impersonation_prompt` text DEFAULT 'Write {{user}}''s next reply in a chat between {{char}} and {{user}}. Do not write for {{char}}.' NOT NULL;

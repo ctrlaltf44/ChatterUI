@@ -1,0 +1,247 @@
+import { FlashList } from '@shopify/flash-list'
+import { useState } from 'react'
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
+
+import ThemedButton from '@components/buttons/ThemedButton'
+import ThemedTextInput from '@components/input/ThemedTextInput'
+import Drawer from '@components/views/Drawer'
+import { YAxisOnlyTransition } from '@lib/animations/transitions'
+import { useChatList } from '@lib/hooks/ChatList'
+import { useDebounce } from '@lib/hooks/Debounce'
+import { Characters } from '@lib/state/Characters'
+import { Chats } from '@lib/state/Chat'
+import { Logger } from '@lib/state/Logger'
+import { Theme } from '@lib/theme/ThemeManager'
+
+import ChatDrawerItem from './ChatDrawerItem'
+import ChatDrawerSearchItem from './ChatDrawerSearchItem'
+
+const ChatsDrawer = () => {
+    const styles = useStyles()
+    const charId = Characters.useCharacterStore((state) => state.id)
+    const list = useChatList(charId)
+    return (
+        <Drawer.Body drawerID={Drawer.ID.CHATLIST} drawerStyle={styles.drawer} direction="right">
+            <ChatsDrawerContent charId={charId} list={list} />
+        </Drawer.Body>
+    )
+}
+
+const ChatsDrawerContent = ({
+    charId,
+    list,
+}: {
+    charId?: number
+    list: ReturnType<typeof useChatList>
+}) => {
+    const styles = useStyles()
+    const { data, loading, error, retry } = list
+    const setShow = Drawer.useDrawerStore((state) => state.setShow)
+    const setShowDrawer = (b: boolean) => {
+        setShow(Drawer.ID.CHATLIST, b)
+    }
+
+    const loadChat = Chats.useChatState((state) => state.load)
+
+    const [searchResults, setSearchResults] = useState<
+        Awaited<ReturnType<typeof Chats.db.query.searchChat>>
+    >([])
+
+    const [creatingChat, setCreatingChat] = useState(false)
+    const [showSearchBar, setShowSearchBar] = useState(false)
+    const [showSearchResults, setShowSearchResults] = useState(false)
+    const [searchQuery, setSearchQuery] = useState('')
+
+    const handleLoadChat = async (
+        chatId: number,
+        setOffset?: { type: 'index' | 'entryId'; value: number }
+    ) => {
+        await loadChat(chatId, setOffset)
+        setShowDrawer(false)
+    }
+
+    const search = useDebounce(async (query: string, charId?: number) => {
+        if (!charId || !query) return
+        const results = await Chats.db.query.searchChat(query, charId).catch((e) => {
+            Logger.error('Failed to run query: ' + e)
+            return []
+        })
+        setSearchResults(results.sort((a, b) => b.sendDate.getTime() - a.sendDate.getTime()))
+        setShowSearchResults(true)
+    }, 500)
+
+    const setSearch = (query: string) => {
+        setSearchQuery(query)
+        search(query, charId)
+    }
+
+    const handleCreateChat = async () => {
+        if (!charId || creatingChat) return
+        setCreatingChat(true)
+        try {
+            const chatId = await Chats.db.mutate.createChat(charId)
+            if (chatId) await handleLoadChat(chatId)
+        } catch (error) {
+            Logger.errorToast(`Failed to create chat: ${error}`)
+        } finally {
+            setCreatingChat(false)
+        }
+    }
+
+    return (
+        <>
+            <View
+                style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                <Text style={styles.drawerTitle}>{showSearchBar ? 'Search' : 'Chats'}</Text>
+                <ThemedButton
+                    variant="tertiary"
+                    iconName={showSearchBar ? 'backward' : 'search'}
+                    onPress={() => {
+                        setShowSearchBar(!showSearchBar)
+                        setShowSearchResults(searchQuery.length > 0 && !showSearchBar)
+                    }}
+                />
+            </View>
+            <Animated.View key={showSearchBar + ''} entering={FadeIn} exiting={FadeOut}>
+                {showSearchBar && (
+                    <ThemedTextInput
+                        placeholder="Search for message..."
+                        containerStyle={{ flex: 0, marginTop: 12, marginBottom: 12 }}
+                        value={searchQuery}
+                        autoCorrect={false}
+                        onChangeText={setSearch}
+                        submitBehavior="submit"
+                    />
+                )}
+            </Animated.View>
+            {!showSearchResults && (
+                <>
+                    {error && (
+                        <ThemedButton
+                            label="Couldn't refresh chats. Tap to retry."
+                            variant="tertiary"
+                            onPress={retry}
+                        />
+                    )}
+                    <Animated.View
+                        layout={YAxisOnlyTransition}
+                        entering={FadeIn.duration(200)}
+                        style={styles.listContainer}>
+                        <FlashList
+                            keyboardShouldPersistTaps="always"
+                            data={data}
+                            keyExtractor={(item) => item.id.toString()}
+                            renderItem={({ item }) => (
+                                <ChatDrawerItem item={item} onLoad={handleLoadChat} />
+                            )}
+                            ListEmptyComponent={
+                                <View style={styles.emptyContainer}>
+                                    {loading ? (
+                                        <ActivityIndicator accessibilityLabel="Loading chats" />
+                                    ) : (
+                                        <Text style={styles.emptyText}>
+                                            {error ? 'Chats unavailable' : 'No chats yet'}
+                                        </Text>
+                                    )}
+                                </View>
+                            }
+                            showsVerticalScrollIndicator={false}
+                            removeClippedSubviews={false}
+                        />
+                    </Animated.View>
+                    <Animated.View entering={FadeIn} exiting={FadeOut}>
+                        <ThemedButton
+                            disabled={creatingChat}
+                            label={creatingChat ? 'Starting...' : 'Start New Chat'}
+                            variant={creatingChat ? 'disabled' : 'primary'}
+                            onPress={handleCreateChat}
+                        />
+                    </Animated.View>
+                </>
+            )}
+            {showSearchResults && (
+                <Animated.View entering={FadeIn.duration(200)} style={styles.listContainer}>
+                    {searchResults.length > 0 && (
+                        <Text style={styles.resultCount}>Results: {searchResults.length}</Text>
+                    )}
+                    <FlashList
+                        data={searchResults}
+                        keyExtractor={(item) => item.swipeId.toString()}
+                        renderItem={({ item }) => (
+                            <ChatDrawerSearchItem
+                                item={item}
+                                onLoad={handleLoadChat}
+                                query={searchQuery}
+                            />
+                        )}
+                        showsVerticalScrollIndicator={false}
+                        removeClippedSubviews={false}
+                        ListEmptyComponent={() => (
+                            <View style={styles.emptyContainer}>
+                                <Text style={styles.emptyText}>No Results</Text>
+                            </View>
+                        )}
+                    />
+                </Animated.View>
+            )}
+        </>
+    )
+}
+
+export default ChatsDrawer
+
+const useStyles = () => {
+    const { color, spacing, fontSize } = Theme.useTheme()
+
+    return StyleSheet.create({
+        drawer: {
+            backgroundColor: color.neutral._100,
+            width: '90%',
+            shadowColor: color.shadow,
+            borderTopWidth: 3,
+            elevation: 20,
+            right: 0,
+            position: 'absolute',
+            height: '100%',
+            paddingHorizontal: spacing.xl,
+            paddingTop: spacing.xl,
+            paddingBottom: spacing.xl2,
+        },
+
+        drawerTitle: {
+            color: color.text._300,
+            fontSize: fontSize.xl,
+            paddingLeft: spacing.s,
+        },
+
+        title: {
+            color: color.text._100,
+            fontSize: fontSize.l,
+        },
+
+        emptyText: {
+            color: color.text._400,
+            fontSize: fontSize.m,
+            fontStyle: 'italic',
+        },
+
+        emptyContainer: {
+            flex: 1,
+            alignItems: 'center',
+            padding: spacing.xl3,
+        },
+
+        resultCount: {
+            color: color.text._600,
+            fontSize: fontSize.s,
+            marginBottom: spacing.m,
+        },
+
+        listContainer: {
+            flex: 1,
+            marginTop: spacing.m,
+            marginBottom: spacing.l,
+        },
+    })
+}

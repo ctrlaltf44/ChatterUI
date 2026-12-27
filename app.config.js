@@ -5,7 +5,7 @@ module.exports = {
         name: IS_DEV ? 'ChatterUI (DEV)' : 'ChatterUI',
         newArchEnabled: true,
         slug: 'ChatterUI',
-        version: '0.9.0',
+        version: '0.9.10',
         orientation: 'default',
         icon: './assets/images/icon.png',
         scheme: 'chatterui',
@@ -22,6 +22,7 @@ module.exports = {
             bundleIdentifier: IS_DEV ? 'com.Vali98.ChatterUIDev' : 'com.Vali98.ChatterUI',
         },
         android: {
+            versionCode: 11,
             adaptiveIcon: {
                 foregroundImage: './assets/images/adaptive-icon-foreground.png',
                 backgroundImage: './assets/images//adaptive-icon-background.png',
@@ -46,7 +47,7 @@ module.exports = {
             [
                 'expo-asset',
                 {
-                    assets: ['./assets/models/aibot.raw', './assets/models/llama3tokenizer.gguf'],
+                    assets: ['./assets/models/aibot.raw'],
                 },
             ],
             [
@@ -54,11 +55,11 @@ module.exports = {
                 {
                     android: {
                         largeHeap: true,
-                        usesCleartextTraffic: true,
+                        // Localhost exceptions are defined narrowly in network_security_config.
+                        usesCleartextTraffic: false,
                         enableProguardInReleaseBuilds: true,
                         enableShrinkResourcesInReleaseBuilds: true,
                         useLegacyPackaging: true,
-                        extraProguardRules: '-keep class com.rnllama.** { *; }',
                     },
                 },
             ],
@@ -80,6 +81,9 @@ module.exports = {
                 './expo-build-plugins/androidattributes.plugin.js',
                 {
                     'android:largeHeap': true,
+                    'android:allowBackup': false,
+                    'android:fullBackupContent': false,
+                    'android:killAfterRestore': true,
                 },
             ],
             ['@vali98/react-native-process-text', { label: 'Ask In ChatterUi' }],
@@ -91,13 +95,12 @@ module.exports = {
             ],
             ['expo-sqlite', { withSQLiteVecExtension: true }],
             'expo-localization',
+            'expo-secure-store',
             'expo-router',
             'expo-font',
             'expo-image',
             './expo-build-plugins/bgactions.plugin.js',
             './expo-build-plugins/usercert.plugin.js',
-            './expo-build-plugins/rnllama.plugin.js',
-            './expo-build-plugins/copyhtp.plugin.js',
         ],
         experiments: {
             typedRoutes: true,

@@ -1,6 +1,6 @@
 /**
- * This plugin adds the required AndroidManifest headers to allow
- * user defined https certs
+ * Installs the restrictive network security policy. Despite the legacy file
+ * name, user-installed certificate authorities are deliberately not trusted.
  */
 
 const { Paths } = require('@expo/config-plugins/build/android')
@@ -19,7 +19,12 @@ const withTrustLocalCerts = (config) => {
 }
 
 async function setCustomConfigAsync(config, androidManifest) {
-    const src_file_pat = path.join('assets', 'xml', 'network_security_config.xml')
+    const src_file_pat = path.join(
+        config.modRequest.projectRoot,
+        'assets',
+        'xml',
+        'network_security_config.xml'
+    )
     const res_file_path = path.join(
         await Paths.getResourceFolderAsync(config.modRequest.projectRoot),
         'xml',
@@ -29,7 +34,7 @@ async function setCustomConfigAsync(config, androidManifest) {
     const res_dir = path.resolve(res_file_path, '..')
 
     if (!fs.existsSync(res_dir)) {
-        await fsPromises.mkdir(res_dir)
+        await fsPromises.mkdir(res_dir, { recursive: true })
     }
 
     try {
@@ -40,6 +45,10 @@ async function setCustomConfigAsync(config, androidManifest) {
 
     const mainApplication = getMainApplicationOrThrow(androidManifest)
     mainApplication.$['android:networkSecurityConfig'] = '@xml/network_security_config'
+    mainApplication.$['android:usesCleartextTraffic'] = 'true'
+    mainApplication.$['android:allowBackup'] = 'false'
+    mainApplication.$['android:fullBackupContent'] = 'false'
+    mainApplication.$['android:killAfterRestore'] = 'true'
 
     return androidManifest
 }

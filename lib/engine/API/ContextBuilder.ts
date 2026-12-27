@@ -1,20 +1,29 @@
 import { AppSettings } from '@lib/constants/GlobalValues'
+import { protectRoleplayMacros, restoreRoleplayMacros } from '@lib/engine/CharacterTaskChat'
 import { buildThinkRules } from '@lib/markdown/ThinkTags'
 import { CharacterCardData, CharacterTokenCache } from '@lib/state/Characters'
 import { ChatEntry } from '@lib/state/Chat'
 import { defaultSystemPromptFormat, InstructTokenCache, InstructType } from '@lib/state/Instructs'
 import { Logger } from '@lib/state/Logger'
+import { Lorebooks } from '@lib/state/Lorebooks'
 import { replaceMacros } from '@lib/state/Macros'
 import { mmkv } from '@lib/storage/MMKV'
 import { readBase64Async } from '@lib/utils/File'
 import { Macro } from '@lib/utils/Macros'
 
-import { APIConfiguration, APIValues } from './APIBuilder.types'
+import { APIConfiguration, APIValues, SillyTavernGenerationType } from './APIBuilder.types'
+import { buildSillyTavernChatCompletionContext } from './SillyTavernPromptBuilder'
 
 export type MessageLoader = {
     retrieve: (limit: number, offset: number) => Promise<ChatEntry[]>
     initialLimit: number
     initialOffset: number
+}
+
+export type StandaloneTaskContext = {
+    systemPrompt: string
+    excludedSillyTavernPromptIdentifiers?: string[]
+    preserveRoleplayMacros?: boolean
 }
 
 export type TokenCache = {
@@ -34,13 +43,18 @@ export interface ContextBuilderParams {
     chatTokenizer: (entry: ChatEntry, index: number) => Promise<number>
     maxLength: number
     cache: TokenCache
+    chatId?: number
+    includeLorebooks?: boolean
     bypassContextLength?: boolean
     messageLoader?: MessageLoader
+    standaloneTask?: StandaloneTaskContext
+    sillyTavernGenerationType?: SillyTavernGenerationType
 }
 
 type ContentTypes =
     | { type: 'input_text' | 'text'; text: string }
     | { type: 'image_url'; image_url: { url: string } }
+    | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
     | { type: 'input_audio'; input_audio: { data: string; format: string } }
 
 export type Message = { role: string; [x: string]: ContentTypes[] | string }
@@ -49,6 +63,11 @@ export const buildContext = async (params: ContextBuilderParams) => {
     if (params.apiConfig.request.completionType.type === 'chatCompletions') {
         return await buildChatCompletionContext(params)
     } else {
+        if (params.instruct.format_mode === 'sillytavern_openai') {
+            Logger.warn(
+                'SillyTavern OpenAI prompt presets are only supported for chat-completion APIs. Falling back to legacy text-completion prompt builder.'
+            )
+        }
         return await buildTextCompletionContext(params)
     }
 }
@@ -70,12 +89,37 @@ export const buildChatCompletionContext = async ({
     tokenizer,
     chatTokenizer,
     maxLength,
+    chatId,
+    includeLorebooks = true,
     bypassContextLength,
     messageLoader,
+    standaloneTask,
+    sillyTavernGenerationType,
 }: ContextBuilderParams) => {
     const delta = performance.now()
 
     if (apiConfig.request.completionType.type !== 'chatCompletions') return
+    if (instruct.format_mode === 'sillytavern_openai') {
+        return await buildSillyTavernChatCompletionContext({
+            apiConfig,
+            apiValues,
+            messages,
+            character,
+            user,
+            cache,
+            instruct,
+            tokenizer,
+            chatTokenizer,
+            maxLength,
+            chatId,
+            includeLorebooks,
+            bypassContextLength,
+            messageLoader,
+            standaloneTask,
+            sillyTavernGenerationType,
+        })
+    }
+
     const completionFeats = apiConfig.request.completionType
     const { characterCache, userCache, instructCache } = cache
     const usePrefix = false
@@ -89,9 +133,21 @@ export const buildChatCompletionContext = async ({
         usePrefix,
     })
 
-    const initial = systemPrompt
-    let total_length = systemPromptLength
+    const taskPrompt = standaloneTask?.systemPrompt.trim() ?? ''
+    const taskPromptLength = taskPrompt ? await tokenizer(taskPrompt) : 0
+    const lorebookPrompt = includeLorebooks
+        ? await Lorebooks.buildCharacterLorebookPrompt({
+              characterId: character?.id,
+              chatId: chatId,
+              messages: messages,
+              tokenizer: tokenizer,
+              maxLength: maxLength,
+          })
+        : { text: '', length: 0, count: 0 }
+    const initial = systemPrompt + lorebookPrompt.text
+    let total_length = systemPromptLength + lorebookPrompt.length + taskPromptLength
     let first_message_reached = false
+    if (includeLorebooks) Logger.info(`Lorebook entries injected: ${lorebookPrompt.count}`)
 
     const payload: Message[] = [
         {
@@ -99,10 +155,16 @@ export const buildChatCompletionContext = async ({
             [completionFeats.contentName]: replaceMacrosInternal(initial, instruct),
         },
     ]
+    if (taskPrompt) {
+        payload.push({
+            role: completionFeats.systemRole,
+            [completionFeats.contentName]: taskPrompt,
+        })
+    }
     let hasImage = false
     const messageBuffer: Message[] = []
     let index = messages.length - 1
-    for (const message of messages.reverse()) {
+    for (const message of [...messages].reverse()) {
         const swipe_data = message.swipes[message.swipe_id]
         // special case for claude, prefill may be useful!
         const timestamp_string = `[${swipe_data.send_date.toString().split(' ')[0]} ${swipe_data.send_date.toLocaleTimeString()}]\n`
@@ -117,13 +179,16 @@ export const buildChatCompletionContext = async ({
             hasImage
         )
 
-        const swipe_len = message.id !== -1 ? await chatTokenizer(message, index) : 0
+        const swipe_len = await chatTokenizer(message, index)
         const len = swipe_len + name_length + timestamp_length
 
         if (total_length + len > maxLength && !bypassContextLength) break
         hasImage = hasImageNew
 
         const prefill = index === messages.length - 1 ? apiValues.prefill : ''
+        const messageText = standaloneTask?.preserveRoleplayMacros
+            ? protectRoleplayMacros(prefill + swipe_data.swipe)
+            : prefill + swipe_data.swipe
 
         if (!swipe_data.swipe && !prefill && index === messages.length - 1) {
             index--
@@ -131,19 +196,28 @@ export const buildChatCompletionContext = async ({
         }
         const role = message.is_user ? completionFeats.userRole : completionFeats.assistantRole
 
-        if (message.attachments.length > 0) {
-            Logger.warn('Image output is incomplete')
-
+        if (attachments.length > 0) {
             const images: ContentTypes[] = await Promise.all(
                 attachments.map(async (item) => {
                     const base64data = await readBase64Async(item.uri)
-                    if (item.type === 'image')
+                    if (item.type === 'image') {
+                        if (apiConfig.payload.type === 'claude') {
+                            return {
+                                type: 'image',
+                                source: {
+                                    type: 'base64',
+                                    media_type: item.mime_type,
+                                    data: base64data,
+                                },
+                            }
+                        }
                         return {
                             type: 'image_url',
                             image_url: {
                                 url: 'data:' + item.mime_type + ';base64,' + base64data,
                             },
                         }
+                    }
                     return {
                         type: 'input_audio',
                         input_audio: {
@@ -159,7 +233,7 @@ export const buildChatCompletionContext = async ({
                 [completionFeats.contentName]: [
                     {
                         type: 'text',
-                        text: replaceMacrosInternal(prefill + swipe_data.swipe, instruct),
+                        text: restoreRoleplayMacros(replaceMacrosInternal(messageText, instruct)),
                     },
                     ...images,
                 ],
@@ -167,9 +241,8 @@ export const buildChatCompletionContext = async ({
         } else {
             messageBuffer.push({
                 role: role,
-                [completionFeats.contentName]: replaceMacrosInternal(
-                    prefill + swipe_data.swipe,
-                    instruct
+                [completionFeats.contentName]: restoreRoleplayMacros(
+                    replaceMacrosInternal(messageText, instruct)
                 ),
             })
         }
@@ -200,7 +273,8 @@ export const buildChatCompletionContext = async ({
         })
 
     const output = [...payload, ...messageBuffer.reverse()]
-    Logger.info(`Approximate Context Size: ${total_length} tokens`)
+    const finalLength = await countMessageTokens(output, tokenizer, completionFeats.contentName)
+    Logger.info(`Approximate Context Size: ${finalLength} tokens`)
     Logger.info(`${(performance.now() - delta).toFixed(2)}ms taken to build context`)
     if (mmkv.getBoolean(AppSettings.PrintContext)) Logger.info(JSON.stringify(output))
 
@@ -218,8 +292,11 @@ export const buildTextCompletionContext = async ({
     tokenizer,
     chatTokenizer,
     maxLength,
+    chatId,
+    includeLorebooks = true,
     bypassContextLength,
     messageLoader,
+    standaloneTask,
 }: ContextBuilderParams) => {
     const delta = performance.now()
     const useSuffix = false
@@ -235,8 +312,20 @@ export const buildTextCompletionContext = async ({
         useSuffix,
     })
 
-    let payload = systemPrompt
-    const payloadLength = systemPromptLength
+    const taskPrompt = standaloneTask?.systemPrompt.trim() ?? ''
+    const taskPromptLength = taskPrompt ? await tokenizer(taskPrompt) : 0
+    const lorebookPrompt = includeLorebooks
+        ? await Lorebooks.buildCharacterLorebookPrompt({
+              characterId: character?.id,
+              chatId: chatId,
+              messages: messages,
+              tokenizer: tokenizer,
+              maxLength: maxLength,
+          })
+        : { text: '', length: 0, count: 0 }
+    let payload = systemPrompt + lorebookPrompt.text
+    const payloadLength = systemPromptLength + lorebookPrompt.length + taskPromptLength
+    if (includeLorebooks) Logger.info(`Lorebook entries injected: ${lorebookPrompt.count}`)
 
     // suffix must be delayed for example messages
     let message_acc = ``
@@ -252,7 +341,7 @@ export const buildTextCompletionContext = async ({
     let first_message_reached = false
 
     // we require lengths for names if use_names is enabled
-    for (const message of messages.reverse()) {
+    for (const message of [...messages].reverse()) {
         const swipe_len = await chatTokenizer(message, index)
         const swipe_data = message.swipes[message.swipe_id]
 
@@ -299,7 +388,9 @@ export const buildTextCompletionContext = async ({
 
         if (instruct.names) message_shard += name_string
 
-        message_shard += swipe_data.swipe
+        message_shard += standaloneTask?.preserveRoleplayMacros
+            ? protectRoleplayMacros(swipe_data.swipe)
+            : swipe_data.swipe
 
         if (!is_last) {
             message_shard += `${message.is_user ? instruct.input_suffix : instruct.output_suffix}`
@@ -334,9 +425,22 @@ export const buildTextCompletionContext = async ({
     }
 
     payload += instruct.system_suffix
-    payload = replaceMacrosInternal(payload + message_acc, instruct)
+    if (taskPrompt) {
+        payload = [
+            replaceMacrosInternal(payload, instruct),
+            taskPrompt,
+            replaceMacrosInternal(message_acc, instruct),
+        ]
+            .filter(Boolean)
+            .join('\n')
+    } else {
+        payload = replaceMacrosInternal(payload + message_acc, instruct)
+    }
 
-    Logger.info(`Approximate Context Size: ${message_acc_length + payloadLength} tokens`)
+    payload = restoreRoleplayMacros(payload)
+
+    const finalLength = await tokenizer(payload)
+    Logger.info(`Approximate Context Size: ${finalLength} tokens`)
     Logger.info(`${(performance.now() - delta).toFixed(2)}ms taken to build context`)
 
     if (mmkv.getBoolean(AppSettings.PrintContext)) Logger.info(payload)
@@ -349,7 +453,7 @@ const thinkRule = buildThinkRules()
 const getMacroRules = (instruct: InstructType) => {
     const data: Macro[] = []
     if (instruct.hide_think_tags) {
-        data.concat(thinkRule)
+        data.push(...thinkRule)
     }
     // for expansion
     return data
@@ -384,7 +488,7 @@ const getValidAttachments = (
         if (instruct.last_image_only && images.length > 0) {
             if (!hasImageNew) {
                 hasImageNew = true
-                imageAttachments = [images[0]]
+                imageAttachments = [images[images.length - 1]]
             }
         } else {
             imageAttachments = images
@@ -423,6 +527,8 @@ export const getSystemPrompt = ({
     }
 
     let systemPromptLength = 0
+    const useCharacterSystemPromptOverride =
+        !!character?.system_prompt_override_enabled && !!character.system_prompt.trim()
     const macros = [
         {
             macro: '{{system_prefix}}',
@@ -436,8 +542,12 @@ export const getSystemPrompt = ({
         },
         {
             macro: '{{system_prompt}}',
-            value: instruct.system_prompt ?? '',
-            length: instructCache.system_suffix_length,
+            value: useCharacterSystemPromptOverride
+                ? character?.system_prompt
+                : (instruct.system_prompt ?? ''),
+            length: useCharacterSystemPromptOverride
+                ? characterCache.system_prompt_length
+                : instructCache.system_prompt_length,
         },
         {
             macro: '{{character_desc}}',
@@ -465,6 +575,24 @@ export const getSystemPrompt = ({
         systemPromptLength += m.length
     })
     return { systemPrompt, systemPromptLength }
+}
+
+const countMessageTokens = async (
+    messages: Message[],
+    tokenizer: ContextBuilderParams['tokenizer'],
+    contentName: string
+) => {
+    let total = 0
+    for (const message of messages) {
+        const content = message[contentName]
+        if (typeof content === 'string') total += await tokenizer(content)
+        else if (Array.isArray(content)) {
+            for (const part of content) {
+                if ('text' in part) total += await tokenizer(part.text)
+            }
+        }
+    }
+    return total
 }
 
 const warnNoMessages = () => {

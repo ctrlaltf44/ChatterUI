@@ -1,90 +1,109 @@
-import { AntDesign } from '@expo/vector-icons'
-import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator'
+import { migrate } from 'drizzle-orm/expo-sqlite/migrator'
 import { SplashScreen } from 'expo-router'
-import { useEffect, useState } from 'react'
-import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { useCallback, useEffect, useState } from 'react'
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 
-import ThemedButton from '@components/buttons/ThemedButton'
 import HeaderTitle from '@components/views/HeaderTitle'
 import { db } from '@db'
-import useLocalAuth from '@lib/hooks/LocalAuth'
 import { Theme } from '@lib/theme/ThemeManager'
 import { loadChatOnInit, startupApp, useTextIntentFocus } from '@lib/utils/Startup'
 import CharacterList from '@screens/CharacterListScreen'
 
 import migrations from '../db/migrations/migrations'
 
+type StartupStatus = 'starting' | 'ready' | 'failed'
+
+let initialization: Promise<void> | undefined
+const initializeApp = () => {
+    initialization ??= migrate(db, migrations)
+        .then(() => startupApp())
+        .catch((error) => {
+            // A failed run may be safely retried; successful initialization remains shared.
+            initialization = undefined
+            throw error
+        })
+    return initialization
+}
+
+const errorMessage = (error: unknown) =>
+    error instanceof Error ? error.message : 'An unknown startup error occurred.'
+
 const Home = () => {
-    const { color } = Theme.useTheme()
     const styles = useStyles()
-    const { success, error } = useMigrations(db, migrations)
-    const { authorized, retry } = useLocalAuth()
+    const [status, setStatus] = useState<StartupStatus>('starting')
+    const [startupError, setStartupError] = useState<string>()
+    const [attempt, setAttempt] = useState(0)
 
-    const [firstRender, setFirstRender] = useState<boolean>(true)
-
-    useTextIntentFocus()
-
-    useEffect(() => {
-        if (authorized && success) {
-            loadChatOnInit()
-        }
-    }, [authorized, success])
+    // Process-text intents may load a chat, so ignore them until the schema and
+    // persisted store migrations are both ready.
+    useTextIntentFocus(status === 'ready')
 
     useEffect(() => {
-        /**
-         * Startup Routine:
-         * - wait for useMigration success
-         * - startupApp() - creates defaults
-         */
-        if (success) {
-            startupApp()
-            setFirstRender(false)
-            SplashScreen.hideAsync()
-        }
-        if (error) SplashScreen.hideAsync()
-    }, [success, error])
+        let cancelled = false
 
-    if (error)
+        const initialize = async () => {
+            setStatus('starting')
+            setStartupError(undefined)
+            try {
+                await initializeApp()
+                if (!cancelled) setStatus('ready')
+            } catch (error) {
+                if (!cancelled) {
+                    setStartupError(errorMessage(error))
+                    setStatus('failed')
+                }
+            } finally {
+                await SplashScreen.hideAsync().catch(() => undefined)
+            }
+        }
+
+        void initialize()
+        return () => {
+            cancelled = true
+        }
+    }, [attempt])
+
+    useEffect(() => {
+        if (status !== 'ready') return
+        void loadChatOnInit().catch((error) => {
+            setStartupError(errorMessage(error))
+            setStatus('failed')
+        })
+    }, [status])
+
+    const retryStartup = useCallback(() => setAttempt((value) => value + 1), [])
+
+    if (status === 'failed')
         return (
-            <View style={styles.centeredContainer}>
+            <View style={styles.centeredContainer} accessibilityLiveRegion="polite">
                 <HeaderTitle />
-                <Text style={styles.title}>Database Migration Failed!</Text>
-                <Text style={styles.errorLog}>{error.message}</Text>
-                <Text style={styles.subtitle}>
-                    If you are seeing this, something has gone terribly wrong. Report this error
-                    below, include a screenshot of the log above.
+                <Text accessibilityRole="header" style={styles.title}>
+                    App Startup Failed
                 </Text>
-                <Text style={styles.subtitle} />
-                <ThemedButton
-                    variant="secondary"
-                    label="Github Repository"
-                    iconName="github"
-                    iconSize={20}
-                    onPress={() => {
-                        Linking.openURL('https://github.com/Vali-98/ChatterUI')
-                    }}
-                />
-            </View>
-        )
-
-    if (!authorized)
-        return (
-            <View style={[styles.centeredContainer, { rowGap: 60 }]}>
-                <HeaderTitle />
-                <AntDesign
-                    name="lock"
-                    size={120}
-                    style={{ marginBottom: 12 }}
-                    color={color.text._500}
-                />
-                <Text style={styles.title}>Authentication Required</Text>
-                <TouchableOpacity onPress={retry} style={styles.button}>
+                <Text selectable style={styles.errorLog}>
+                    {startupError}
+                </Text>
+                <Text style={styles.subtitle}>
+                    Your data has not been deleted. You can try the migration and startup routine
+                    again. Save a screenshot of this message if the problem continues.
+                </Text>
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Try app startup again"
+                    onPress={retryStartup}
+                    style={styles.button}>
                     <Text style={styles.buttonText}>Try Again</Text>
                 </TouchableOpacity>
             </View>
         )
-    if (!firstRender && success) return <CharacterList />
-    return <HeaderTitle />
+
+    if (status === 'ready') return <CharacterList />
+    return (
+        <View style={styles.centeredContainer} accessibilityLiveRegion="polite">
+            <HeaderTitle />
+            <Text style={styles.subtitle}>Preparing your data…</Text>
+        </View>
+    )
 }
 
 export default Home
@@ -124,6 +143,7 @@ const useStyles = () => {
         },
 
         button: {
+            marginTop: spacing.xl,
             paddingVertical: spacing.l,
             paddingHorizontal: spacing.xl2,
             columnGap: spacing.m,

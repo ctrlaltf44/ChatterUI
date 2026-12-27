@@ -13,8 +13,9 @@ module.exports = function doubleQuotePlugin(md) {
             const children = blockToken.children
             const newChildren = []
 
-            let asciiOpen = false
+            let quoteOpen = false
             let lastOpenIdx = -1
+            let lastOpenChar = '"'
 
             for (let i = 0; i < children.length; i++) {
                 const token = children[i]
@@ -38,22 +39,29 @@ module.exports = function doubleQuotePlugin(md) {
                         newChildren.push(t)
                     }
 
-                    // Open only curly or ascii when closed
-                    if (type === 'open' || (type === 'ascii' && !asciiOpen)) {
+                    const pushText = (text) => {
+                        const t = new state.Token('text', '', 0)
+                        t.content = text
+                        newChildren.push(t)
+                    }
+
+                    // Open only when there is not already an active quote span.
+                    if ((type === 'open' || type === 'ascii') && !quoteOpen) {
                         const open = new state.Token('double_quote_open', 'span', 1)
                         newChildren.push(open)
                         lastOpenIdx = newChildren.length - 1
-
-                        if (type === 'ascii') asciiOpen = true
+                        lastOpenChar = content[j]
+                        quoteOpen = true
                     }
 
-                    // Close only curly or ascii when open
-                    else if (type === 'close' || (type === 'ascii' && asciiOpen)) {
+                    // Close only when an open quote span exists.
+                    else if ((type === 'close' || type === 'ascii') && quoteOpen) {
                         const close = new state.Token('double_quote_close', 'span', -1)
                         newChildren.push(close)
                         lastOpenIdx = -1
-
-                        if (type === 'ascii') asciiOpen = false
+                        quoteOpen = false
+                    } else {
+                        pushText(content[j])
                     }
 
                     lastPos = j + 1
@@ -69,7 +77,7 @@ module.exports = function doubleQuotePlugin(md) {
             // safety: revert if last quote never closed
             if (lastOpenIdx !== -1) {
                 newChildren[lastOpenIdx] = Object.assign(new state.Token('text', '', 0), {
-                    content: '"',
+                    content: lastOpenChar,
                 })
             }
 

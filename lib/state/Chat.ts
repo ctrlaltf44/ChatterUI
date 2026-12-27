@@ -1,13 +1,15 @@
-import { and, count, desc, eq, getTableColumns, like, sql } from 'drizzle-orm'
+import { and, count, desc, eq, getTableColumns, inArray, like, sql } from 'drizzle-orm'
 import { randomUUID } from 'expo-crypto'
 import * as Notifications from 'expo-notifications'
 import mime from 'mime/lite'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 
-import { db as database } from '@db'
+import { db as database, readDb } from '@db'
 import { Tokenizer } from '@lib/engine/Tokenizer'
+import { applyRegexScripts } from '@lib/hooks/TextFilter'
 import { replaceMacros } from '@lib/state/Macros'
+import { MacroVariables, setMacroVariableScope } from '@lib/state/MacroVariables'
 import { AppDirectory, copyFile, deleteFile, fileInfo } from '@lib/utils/File'
 import { convertToFormatInstruct } from '@lib/utils/TextFormat'
 import {
@@ -15,10 +17,12 @@ import {
     ChatAttachmentType,
     chatEntries,
     ChatEntryType,
+    chatLorebooks,
     chats,
     ChatSwipe,
     chatSwipes,
     ChatType,
+    characters,
     CompletionTimings,
 } from 'db/schema'
 
@@ -86,9 +90,11 @@ export interface ChatState {
         }
     ) => Promise<void>
     deleteEntry: (index: number) => Promise<void>
+    deleteEntries: (indices: number[]) => Promise<void>
     renameChat: (chatId: number, name: string) => void
+    applyCurrentPersona: (userId: number, userName: string) => Promise<boolean>
     // swipe data
-    swipe: (index: number, direction: number) => Promise<boolean>
+    swipe: (index: number, direction: number, options?: { wrap?: boolean }) => Promise<boolean>
     addSwipe: (index: number, message?: string) => Promise<number | void>
 
     // buffer data
@@ -168,7 +174,11 @@ export const useInference = create<InferenceStateType>((set, get) => ({
     currentSwipeId: undefined,
     startGenerating: (swipeId: number) => set({ currentSwipeId: swipeId, nowGenerating: true }),
     stopGenerating: () => {
-        set({ nowGenerating: false, currentSwipeId: undefined })
+        set({
+            nowGenerating: false,
+            currentSwipeId: undefined,
+            abortFunction: () => get().stopGenerating(),
+        })
         if (mmkv.getBoolean(AppSettings.NotifyOnComplete)) sendGenerateCompleteNotification()
     },
     setAbort: (fn) => {
@@ -180,7 +190,19 @@ export const useInference = create<InferenceStateType>((set, get) => ({
     },
 }))
 
+// Non-reactive token-count cache. Storing counts in zustand state caused a
+// full ChatWindow re-render per uncached message during prompt building.
+type SwipeTokenCacheEntry = {
+    text: string
+    attachmentCount: number
+    count: number
+}
+const swipeTokenCache = new Map<number, SwipeTokenCacheEntry>()
+const SWIPE_TOKEN_CACHE_LIMIT = 4096
+
 export namespace Chats {
+    let latestLoadRequest = 0
+
     export const useChatState = create<ChatState>((set, get: () => ChatState) => ({
         data: undefined,
         buffer: { data: '' },
@@ -196,7 +218,10 @@ export namespace Chats {
             get().setBuffer({ data: '' })
         },
         load: async (chatId, overrideScrollOffset) => {
+            const loadRequest = ++latestLoadRequest
             const data = (await db.query.chat(chatId)) as ChatData | undefined
+            if (loadRequest !== latestLoadRequest) return
+            setMacroVariableScope(data?.id)
 
             if (data?.user_id && mmkv.getBoolean(AppSettings.AutoLoadUser)) {
                 const userID = Characters.useUserStore.getState().id
@@ -243,6 +268,7 @@ export namespace Chats {
                 }
             }
 
+            if (loadRequest !== latestLoadRequest) return
             set({
                 data: data,
             })
@@ -250,10 +276,15 @@ export namespace Chats {
 
         delete: async (chatId: number) => {
             await db.mutate.deleteChat(chatId)
+            MacroVariables.clearChat(chatId)
             if (get().data?.id === chatId) get().reset()
         },
 
-        reset: () => set({ data: undefined }),
+        reset: () => {
+            latestLoadRequest++
+            setMacroVariableScope(undefined)
+            set({ data: undefined })
+        },
 
         addEntry: async (
             name: string,
@@ -261,10 +292,11 @@ export namespace Chats {
             message: string,
             attachments: string[] = []
         ) => {
-            const messages = get().data?.messages
-            const chatId = get().data?.id
-            if (!messages || !chatId) return
-            const order = messages.length > 0 ? messages[messages.length - 1].order + 1 : 0
+            const data = get().data
+            if (!data) return
+            const chatId = data.id
+            const order =
+                data.messages.length > 0 ? data.messages[data.messages.length - 1].order + 1 : 0
             const entry = await db.mutate.createEntry(
                 chatId,
                 name,
@@ -273,30 +305,57 @@ export namespace Chats {
                 message,
                 attachments
             )
-            if (attachments.length > 0 && entry) {
-                // TODO: Recall what this was even for
-                // const entryId = entry.id
+            if (entry) {
+                set((state) => {
+                    if (!state.data || state.data.id !== chatId) return state
+                    if (state.data.messages.some((message) => message.id === entry.id)) return state
+                    return {
+                        data: {
+                            ...state.data,
+                            messages: [...state.data.messages, entry],
+                        },
+                    }
+                })
             }
-            if (entry) messages.push(entry)
-            set((state) => ({
-                data: state?.data ? { ...state.data, messages: [...messages] } : state.data,
-            }))
             return entry?.swipes[0].id
         },
         deleteEntry: async (index: number) => {
-            const messages = get().data?.messages
-            if (!messages) return
-            const entryId = messages[index].id
-            if (!entryId) return
+            const data = get().data
+            const entryId = data?.messages[index]?.id
+            if (!data || !entryId) return
 
             await db.mutate.deleteChatEntry(entryId)
 
             set((state) => {
-                if (!state.data) return state
+                if (!state.data || state.data.id !== data.id) return state
                 return {
                     data: {
                         ...state.data,
-                        messages: messages.filter((item, ind) => ind !== index),
+                        messages: state.data.messages.filter((item) => item.id !== entryId),
+                    },
+                }
+            })
+        },
+        deleteEntries: async (indices: number[]) => {
+            const data = get().data
+            if (!data || indices.length === 0) return
+            const indexSet = new Set(indices)
+            const entryIds = data.messages
+                .filter((_, index) => indexSet.has(index))
+                .map((message) => message.id)
+                .filter(Boolean)
+            if (entryIds.length === 0) return
+
+            await db.mutate.deleteChatEntries(entryIds)
+
+            // Filter the latest state by stable IDs so concurrent additions/updates are preserved.
+            const idSet = new Set(entryIds)
+            set((state) => {
+                if (!state.data || state.data.id !== data.id) return state
+                return {
+                    data: {
+                        ...state.data,
+                        messages: state.data.messages.filter((message) => !idSet.has(message.id)),
                     },
                 }
             })
@@ -304,11 +363,11 @@ export namespace Chats {
 
         updateEntry: async (index: number, message: string, options = {}) => {
             const { verifySwipeId, updateFinished, updateStarted, timings, resetTimings } = options
-            const messages = get()?.data?.messages
-            if (!messages) return
+            const data = get().data
+            const chatEntry = data?.messages[index]
+            if (!data || !chatEntry) return
 
-            let chatSwipeId: number | undefined =
-                messages[index]?.swipes[messages[index].swipe_id].id
+            let chatSwipeId: number | undefined = chatEntry.swipes[chatEntry.swipe_id]?.id
             let updateState = true
 
             if (verifySwipeId) {
@@ -335,31 +394,53 @@ export namespace Chats {
 
             if (!updateState) return
 
-            const entry = messages[index].swipes[messages[index].swipe_id]
-            entry.swipe = message
-            entry.token_count = undefined
-            if (updateFinished) entry.gen_finished = date
-            if (updateStarted) entry.gen_started = date
-            if (timings) entry.timings = timings
-            if (resetTimings) entry.timings = null
-            messages[index].swipes[messages[index].swipe_id] = entry
+            set((state) => {
+                if (!state.data || state.data.id !== data.id) return state
+                const entryIndex = state.data.messages.findIndex(
+                    (entry) => entry.id === chatEntry.id
+                )
+                if (entryIndex === -1) return state
+                const currentEntry = state.data.messages[entryIndex]
+                const swipeIndex = currentEntry.swipes.findIndex(
+                    (swipe) => swipe.id === chatSwipeId
+                )
+                if (swipeIndex === -1) return state
 
-            set((state) => ({
-                data: state?.data ? { ...state.data, messages: messages } : state.data,
-            }))
+                const updatedStateSwipe: ChatSwipeState = {
+                    ...currentEntry.swipes[swipeIndex],
+                    swipe: message,
+                    token_count: undefined,
+                }
+                if (updateFinished) updatedStateSwipe.gen_finished = date
+                if (updateStarted) updatedStateSwipe.gen_started = date
+                if (timings) updatedStateSwipe.timings = timings
+                if (resetTimings) updatedStateSwipe.timings = null
+
+                const swipes = [...currentEntry.swipes]
+                swipes[swipeIndex] = updatedStateSwipe
+                const messages = [...state.data.messages]
+                messages[entryIndex] = { ...currentEntry, swipes: swipes }
+                return { data: { ...state.data, messages: messages } }
+            })
         },
 
         // returns true if overflowing right swipe, used to trigger generate
-        swipe: async (index: number, direction: number) => {
+        swipe: async (index: number, direction: number, options?: { wrap?: boolean }) => {
             let messages = get()?.data?.messages
             if (!messages) return false
             messages = [...messages]
             const swipe_id = messages[index].swipe_id
-            const target = swipe_id + direction
+            let target = swipe_id + direction
             const limit = messages[index].swipes.length - 1
 
-            if (target < 0) return false
-            if (target > limit) return true
+            if (target < 0) {
+                if (!options?.wrap) return false
+                target = limit
+            }
+            if (target > limit) {
+                if (!options?.wrap) return true
+                target = 0
+            }
             messages[index].swipe_id = target
             messages[index] = { ...messages[index] }
             set((state) => {
@@ -403,27 +484,30 @@ export namespace Chats {
             const message = messages[index]
             const swipe_id = message.swipe_id
             const swipe = message.swipes[swipe_id]
-            const attachmentLength = message.attachments.length
-            const attachmentCount = options.addAttachments
-                ? options.lastImageOnly
-                    ? 1
-                    : attachmentLength
-                : 0
+            const imageAttachments = options.addAttachments
+                ? message.attachments.filter((item) => item.type === 'image')
+                : []
+            const selectedAttachments = options.lastImageOnly
+                ? imageAttachments.slice(-1)
+                : imageAttachments
+            const attachmentCount = selectedAttachments.length
 
-            const { token_count, attachment_count } = swipe
-            if (token_count !== undefined && attachmentCount === (attachment_count ?? 0))
-                return token_count
+            const cached = swipeTokenCache.get(swipe.id)
+            if (cached && cached.text === swipe.swipe && cached.attachmentCount === attachmentCount)
+                return cached.count
             const getTokenCount = Tokenizer.getTokenizer()
 
             const new_token_count = await getTokenCount(
-                messages[index].swipes[swipe_id].swipe,
-                messages[index].attachments.map((item) => item.uri)
+                swipe.swipe,
+                selectedAttachments.map((item) => item.uri)
             )
 
-            messages[index].swipes[swipe_id].token_count = new_token_count
-            set((state: ChatState) => ({
-                data: state?.data ? { ...state.data, messages: messages } : state.data,
-            }))
+            if (swipeTokenCache.size >= SWIPE_TOKEN_CACHE_LIMIT) swipeTokenCache.clear()
+            swipeTokenCache.set(swipe.id, {
+                text: swipe.swipe,
+                attachmentCount: attachmentCount,
+                count: new_token_count,
+            })
             return new_token_count
         },
         setBuffer: (newBuffer: OutputBuffer) => set({ buffer: newBuffer }),
@@ -437,9 +521,10 @@ export namespace Chats {
             const NO_VALID_ENTRY = -1
             const index = get().data?.messages?.length
             const buffer = get().buffer
+            const output = applyRegexScripts(buffer.data, 'assistant_output').result
             const updatedSwipe: ChatSwipeUpdated = {
                 id: index ?? cachedSwipeId ?? NO_VALID_ENTRY,
-                swipe: buffer.data,
+                swipe: output,
             }
             if (updatedSwipe.id === NO_VALID_ENTRY) {
                 Logger.error('Attempted to insert to buffer, but no valid entry was found!')
@@ -450,7 +535,7 @@ export namespace Chats {
                 // this means there is no chat loaded, we need to update the db anyways
                 await db.mutate.updateChatSwipe(updatedSwipe)
             } else
-                await get().updateEntry(index - 1, get().buffer.data, {
+                await get().updateEntry(index - 1, output, {
                     updateFinished: true,
                     verifySwipeId: cachedSwipeId,
                     timings: buffer.timings,
@@ -490,15 +575,27 @@ export namespace Chats {
             }))
         },
         removeAttachment: async (index: number, attachmentId: number) => {
-            const messages = get()?.data?.messages
-            const message = messages?.[index]
-            if (!messages || !message) return
+            const entryId = get().data?.messages[index]?.id
+            if (!entryId) return
             await db.mutate.deleteAttachment(attachmentId)
-            message.attachments = message.attachments.filter((item) => item.id !== attachmentId)
-            messages[index] = message
-            set((state) => ({
-                data: state?.data ? { ...state.data, messages: [...messages] } : state.data,
-            }))
+            set((state) => {
+                if (!state.data) return state
+                return {
+                    data: {
+                        ...state.data,
+                        messages: state.data.messages.map((message) =>
+                            message.id === entryId
+                                ? {
+                                      ...message,
+                                      attachments: message.attachments.filter(
+                                          (item) => item.id !== attachmentId
+                                      ),
+                                  }
+                                : message
+                        ),
+                    },
+                }
+            })
         },
         renameChat: (chatId: number, name: string) => {
             const data = get().data
@@ -509,18 +606,41 @@ export namespace Chats {
                 })
             db.mutate.renameChat(chatId, name)
         },
+        applyCurrentPersona: async (userId: number, userName: string) => {
+            const data = get().data
+            const normalizedName = userName.trim()
+            if (!data || !userId || !normalizedName) return false
+
+            await db.mutate.applyPersona(data.id, userId, normalizedName)
+            set((state) => {
+                if (!state.data || state.data.id !== data.id) return state
+                return {
+                    data: {
+                        ...state.data,
+                        user_id: userId,
+                        messages: state.data.messages.map((message) =>
+                            message.is_user ? { ...message, name: normalizedName } : message
+                        ),
+                    },
+                }
+            })
+            return true
+        },
     }))
 
     export namespace db {
         export namespace query {
             export const chat = async (chatId: number) => {
-                const chat = await database.query.chats.findFirst({
+                // Full chats can hold thousands of swipes; read off the JS thread.
+                const chat = await readDb.query.chats.findFirst({
                     where: eq(chats.id, chatId),
                     with: {
                         messages: {
                             orderBy: chatEntries.order,
                             with: {
-                                swipes: true,
+                                swipes: {
+                                    orderBy: chatSwipes.id,
+                                },
                                 attachments: true,
                             },
                         },
@@ -624,6 +744,9 @@ export namespace Chats {
                                 swipes: {
                                     columns: { id: false },
                                 },
+                                attachments: {
+                                    columns: { id: false },
+                                },
                             },
                             ...(limit && { limit: limit }),
                         },
@@ -639,9 +762,7 @@ export namespace Chats {
                     return
                 }
                 const userId = Characters.useUserStore.getState().id
-                const charName = card.name
                 return await database.transaction(async (tx) => {
-                    if (!card || !charName) return
                     const [{ chatId }] = await tx
                         .insert(chats)
                         .values({
@@ -650,33 +771,36 @@ export namespace Chats {
                         })
                         .returning({ chatId: chats.id })
 
-                    // custom setting to not generate first mes
-                    if (!mmkv.getBoolean(AppSettings.CreateFirstMes)) return chatId
-                    const greetings = [
-                        card.first_mes ?? '',
-                        ...card.alternate_greetings.map((item) => item.greeting),
-                    ].filter((item) => item)
+                    if (mmkv.getBoolean(AppSettings.CreateFirstMes)) {
+                        const greetings = [
+                            card.first_mes ?? '',
+                            ...card.alternate_greetings.map((item) => item.greeting),
+                        ].filter((item) => item)
 
-                    if (greetings.length > 0) {
-                        const [{ entryId }] = await tx
-                            .insert(chatEntries)
-                            .values({
-                                chat_id: chatId,
-                                is_user: false,
-                                name: card.name ?? '',
-                                order: 0,
-                            })
-                            .returning({ entryId: chatEntries.id })
+                        if (greetings.length > 0) {
+                            const [{ entryId }] = await tx
+                                .insert(chatEntries)
+                                .values({
+                                    chat_id: chatId,
+                                    is_user: false,
+                                    name: card.name ?? '',
+                                    order: 0,
+                                })
+                                .returning({ entryId: chatEntries.id })
 
-                        await tx.insert(chatSwipes).values(
-                            greetings.map((item) => ({
-                                entry_id: entryId,
-                                swipe: convertToFormatInstruct(replaceMacros(item)),
-                            }))
-                        )
+                            await tx.insert(chatSwipes).values(
+                                greetings.map((item) => ({
+                                    entry_id: entryId,
+                                    swipe: convertToFormatInstruct(replaceMacros(item)),
+                                }))
+                            )
+                        }
                     }
 
-                    await Characters.db.mutate.updateModified(charId)
+                    await tx
+                        .update(characters)
+                        .set({ last_modified: Date.now() })
+                        .where(eq(characters.id, charId))
                     return chatId
                 })
             }
@@ -769,49 +893,120 @@ export namespace Chats {
             }
 
             export const deleteChat = async (chatId: number) => {
+                const entries = await database.query.chatEntries.findMany({
+                    where: eq(chatEntries.chat_id, chatId),
+                    columns: { id: true },
+                })
+                const entryIds = entries.map((entry) => entry.id)
+                const attachments = entryIds.length
+                    ? await database.query.chatAttachments.findMany({
+                          where: inArray(chatAttachments.chat_entry_id, entryIds),
+                      })
+                    : []
                 await updateChatModified(chatId)
                 await database.delete(chats).where(eq(chats.id, chatId))
+                await Promise.all(attachments.map((item) => Promise.resolve(deleteFile(item.uri))))
+            }
+
+            export const deleteChatEntries = async (entryIds: number[]) => {
+                if (entryIds.length === 0) return
+                const entries = await database.query.chatEntries.findMany({
+                    where: inArray(chatEntries.id, entryIds),
+                })
+                const attachments = await database.query.chatAttachments.findMany({
+                    where: inArray(chatAttachments.chat_entry_id, entryIds),
+                })
+
+                await database.transaction(async (tx) => {
+                    const chatIds = [...new Set(entries.map((entry) => entry.chat_id))]
+                    for (const chatId of chatIds) {
+                        await tx
+                            .update(chats)
+                            .set({ last_modified: Date.now() })
+                            .where(eq(chats.id, chatId))
+                    }
+                    await tx.delete(chatEntries).where(inArray(chatEntries.id, entryIds))
+                })
+
+                // Delete backing files only after the database commit. Failed deletes are harmless
+                // orphans; deleting before commit could leave live rows pointing at missing files.
+                await Promise.all(attachments.map((item) => Promise.resolve(deleteFile(item.uri))))
             }
 
             export const deleteChatEntry = async (entryId: number) => {
-                await updateEntryModified(entryId)
-                const attachments = await database.query.chatAttachments.findMany({
-                    where: eq(chatAttachments.chat_entry_id, entryId),
-                })
-                await Promise.all(attachments.map(async (item) => deleteFile(item.uri)))
-
-                await database.delete(chatEntries).where(eq(chatEntries.id, entryId))
+                await deleteChatEntries([entryId])
             }
 
             export const cloneChat = async (
-                chat: NonNullable<Awaited<ReturnType<typeof query.chatWithoutId>>>
+                chat: NonNullable<Awaited<ReturnType<typeof query.chatWithoutId>>>,
+                lorebookIds: number[] = []
             ) => {
                 chat.last_modified = Date.now()
+                const copiedUris: string[] = []
 
-                const newChatId = await database.transaction(async (tx) => {
-                    const [{ newChatId }] = await tx
-                        .insert(chats)
-                        .values(chat)
-                        .returning({ newChatId: chats.id })
+                try {
+                    // Every clone owns its files. Sharing attachment URIs would make deleting one
+                    // chat corrupt the other.
+                    for (const message of chat.messages) {
+                        for (const attachment of message.attachments) {
+                            const extension =
+                                attachment.uri.split('.').pop()?.toLowerCase() || 'bin'
+                            const uri = `${AppDirectory.Attachments}${randomUUID()}.${extension}`
+                            if (!(await copyFile({ from: attachment.uri, to: uri }))) {
+                                throw new Error(`Failed to copy attachment '${attachment.name}'`)
+                            }
+                            attachment.uri = uri
+                            copiedUris.push(uri)
+                        }
+                    }
 
-                    chat.messages.forEach((item) => {
-                        item.chat_id = newChatId
+                    return await database.transaction(async (tx) => {
+                        const { messages, ...chatRow } = chat
+                        const [{ newChatId }] = await tx
+                            .insert(chats)
+                            .values(chatRow)
+                            .returning({ newChatId: chats.id })
+
+                        const entryRows = messages.map(({ swipes, attachments, ...entry }) => ({
+                            ...entry,
+                            chat_id: newChatId,
+                        }))
+                        const newEntryIds = entryRows.length
+                            ? await tx
+                                  .insert(chatEntries)
+                                  .values(entryRows)
+                                  .returning({ newEntryId: chatEntries.id })
+                            : []
+
+                        const swipes = messages.flatMap((message, index) =>
+                            message.swipes.map((swipe) => ({
+                                ...swipe,
+                                entry_id: newEntryIds[index].newEntryId,
+                            }))
+                        )
+                        if (swipes.length) await tx.insert(chatSwipes).values(swipes)
+
+                        const attachments = messages.flatMap((message, index) =>
+                            message.attachments.map((attachment) => ({
+                                ...attachment,
+                                chat_entry_id: newEntryIds[index].newEntryId,
+                            }))
+                        )
+                        if (attachments.length) await tx.insert(chatAttachments).values(attachments)
+                        if (lorebookIds.length) {
+                            await tx.insert(chatLorebooks).values(
+                                lorebookIds.map((lorebookId) => ({
+                                    chat_id: newChatId,
+                                    lorebook_id: lorebookId,
+                                }))
+                            )
+                        }
+                        return newChatId
                     })
-                    const newEntryIds = await tx
-                        .insert(chatEntries)
-                        .values(chat.messages)
-                        .returning({ newEntryId: chatEntries.id })
-
-                    chat.messages.forEach((message, index) => {
-                        message.swipes.forEach((swipe) => {
-                            swipe.entry_id = newEntryIds[index].newEntryId
-                        })
-                    })
-                    const swipes = chat.messages.map((item) => item.swipes).flat()
-                    await tx.insert(chatSwipes).values(swipes)
-                    return newChatId
-                })
-                return newChatId
+                } catch (error) {
+                    await Promise.all(copiedUris.map((uri) => Promise.resolve(deleteFile(uri))))
+                    throw error
+                }
             }
 
             export const cloneChatFromId = async (chatId: number, limit?: number) => {
@@ -819,7 +1014,14 @@ export namespace Chats {
                 if (!result) return
 
                 result.last_modified = Date.now()
-                const newChatid = await cloneChat(result)
+                const lorebookLinks = await database.query.chatLorebooks.findMany({
+                    where: eq(chatLorebooks.chat_id, chatId),
+                    columns: { lorebook_id: true },
+                })
+                const newChatid = await cloneChat(
+                    result,
+                    lorebookLinks.map((link) => link.lorebook_id)
+                )
                 return newChatid
             }
 
@@ -829,6 +1031,20 @@ export namespace Chats {
 
             export const updateUser = async (chatId: number, userId: number) => {
                 await database.update(chats).set({ user_id: userId }).where(eq(chats.id, chatId))
+            }
+
+            export const applyPersona = async (
+                chatId: number,
+                userId: number,
+                userName: string
+            ) => {
+                await database.transaction(async (tx) => {
+                    await tx.update(chats).set({ user_id: userId }).where(eq(chats.id, chatId))
+                    await tx
+                        .update(chatEntries)
+                        .set({ name: userName })
+                        .where(and(eq(chatEntries.chat_id, chatId), eq(chatEntries.is_user, true)))
+                })
             }
 
             export const createAttachment = async (entryId: number, uri: string) => {
@@ -842,25 +1058,31 @@ export namespace Chats {
                 const type = mimeType?.split('/')?.[0]
                 if (!name || !extension || !mimeType || !type || !validExtensionTypes(type)) return
                 const newURI = AppDirectory.Attachments + attachmentId + '.' + extension
-                copyFile({
-                    from: uri,
-                    to: newURI,
-                })
-                const [attachment] = await database
-                    .insert(chatAttachments)
-                    .values({
-                        type: type,
-                        name: name,
-                        chat_entry_id: entryId,
-                        uri: newURI,
-                        mime_type: mimeType,
-                    })
-                    .returning()
-                return attachment
+                if (!(await copyFile({ from: uri, to: newURI }))) return
+                try {
+                    const [attachment] = await database
+                        .insert(chatAttachments)
+                        .values({
+                            type: type,
+                            name: name,
+                            chat_entry_id: entryId,
+                            uri: newURI,
+                            mime_type: mimeType,
+                        })
+                        .returning()
+                    return attachment
+                } catch (error) {
+                    await Promise.resolve(deleteFile(newURI))
+                    throw error
+                }
             }
 
             export const deleteAttachment = async (attachmentId: number) => {
+                const attachment = await database.query.chatAttachments.findFirst({
+                    where: eq(chatAttachments.id, attachmentId),
+                })
                 await database.delete(chatAttachments).where(eq(chatAttachments.id, attachmentId))
+                if (attachment) await Promise.resolve(deleteFile(attachment.uri))
             }
 
             export const updateScrollOffset = async (chatId: number, scrollOffset: number) => {
@@ -890,16 +1112,29 @@ export namespace Chats {
 
     export const useSwipeData = (index: number) => {
         const message = useEntryData(index)
-        const swipeIndex = message.swipe_id
-        const swipesLength = message.swipes.length
-        const { swipe, swipeText, swipeId } = useChatState(
+        const { swipe, swipeText, swipeId, swipeIndex, swipesLength } = useChatState(
             useShallow((state) => ({
-                swipe: state?.data?.messages?.[index]?.swipes[swipeIndex],
-                swipeText: state?.data?.messages?.[index]?.swipes[swipeIndex].swipe,
-                swipeId: state?.data?.messages?.[index]?.swipes[swipeIndex].id,
+                ...getBoundedSwipeData(state?.data?.messages?.[index] ?? message),
             }))
         )
         return { swipeId, swipe, swipeText, swipeIndex, swipesLength }
+    }
+
+    const getBoundedSwipeData = (message: ChatEntry) => {
+        const swipesLength = message.swipes.length
+        const swipeIndex =
+            swipesLength > 0 ? Math.min(Math.max(message.swipe_id ?? 0, 0), swipesLength - 1) : 0
+        const swipe = message.swipes[swipeIndex] ?? dummyEntry.swipes[0]
+        const swipeText = swipe.swipe ?? ''
+        const swipeId = swipe.id
+
+        return {
+            swipe,
+            swipeText,
+            swipeId,
+            swipeIndex,
+            swipesLength,
+        }
     }
 
     export const useChat = () => {
@@ -917,14 +1152,15 @@ export namespace Chats {
     }
 
     export const useEntry = () => {
-        const { addEntry, deleteEntry, updateEntry } = Chats.useChatState(
+        const { addEntry, deleteEntry, deleteEntries, updateEntry } = Chats.useChatState(
             useShallow((state) => ({
                 addEntry: state.addEntry,
                 deleteEntry: state.deleteEntry,
+                deleteEntries: state.deleteEntries,
                 updateEntry: state.updateEntry,
             }))
         )
-        return { addEntry, deleteEntry, updateEntry }
+        return { addEntry, deleteEntry, deleteEntries, updateEntry }
     }
 
     export const useBuffer = () => {

@@ -27,18 +27,23 @@ export const useBackgroundStore = create<BackgroundImageStateProps>()(
                     })
                     if (result.canceled) return
                     const uri = result.assets[0].uri
-                    const name = result.assets[0].name
-                    copyFile({ from: uri, to: AppDirectory.Assets + name })
-
+                    const extension = result.assets[0].name.split('.').pop()?.toLowerCase() || 'png'
+                    const name = `background-${Date.now()}.${extension.replace(/[^a-z0-9]/g, '')}`
+                    if (!(await copyFile({ from: uri, to: AppDirectory.Assets + name }))) {
+                        throw new Error('Image copy failed')
+                    }
+                    const oldImage = get().image
                     set({ image: name })
+                    if (oldImage && oldImage !== name)
+                        await deleteFile(AppDirectory.Assets + oldImage)
                     Logger.infoToast('Successfully Imported!')
                 } catch (e) {
                     Logger.error('Something went wrong with importing: ' + e)
                 }
             },
-            removeImage: () => {
+            removeImage: async () => {
                 const imageName = get().image
-                if (imageName) deleteFile(AppDirectory.Assets + imageName)
+                if (imageName) await deleteFile(AppDirectory.Assets + imageName)
                 set({ image: undefined })
                 Logger.warnToast('Background Deleted!')
             },

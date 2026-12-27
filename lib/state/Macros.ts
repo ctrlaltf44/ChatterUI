@@ -15,9 +15,9 @@ export const replaceMacros = (
     const charName = Characters.useCharacterStore.getState().card?.name ?? ''
     const userName = Characters.useUserStore.getState().card?.name ?? ''
     const rules: Macro[] = [
+        ...(options?.extraMacros ?? []),
         { macro: /{{?user}}?/g, value: userName },
         { macro: /{{?char}}?/g, value: charName },
-        ...(options?.extraMacros ?? []),
     ]
     newtext = replaceMacroBase(text, { extraMacros: rules })
     return newtext

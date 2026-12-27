@@ -9,6 +9,29 @@ import { createMMKVStorage, mmkv } from '../storage/MMKV'
 
 const toastTime = Toast.SHORT
 const maxloglength = 2000
+const maxMessageLength = 4000
+
+// Logs are persisted and exportable, so sanitize both obvious credentials and
+// credential-like URL parameters before they reach any sink.
+export const redactLogMessage = (input: unknown) => {
+    let value = typeof input === 'string' ? input : String(input)
+    // Strip every URL query, not only a credential-name allowlist: provider URLs
+    // commonly use opaque or vendor-specific query parameter names.
+    value = value
+        .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]+)\?[^\s#"'<>]*/gi, '$1?[REDACTED]')
+        .replace(/\b(mailto:[^\s?"'<>]+)\?[^\s#"'<>]*/gi, '$1?[REDACTED]')
+    value = value
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]')
+        .replace(/\bdata:[^;,\s]+;base64,[A-Za-z0-9+/=]+/gi, '[BASE64 DATA REDACTED]')
+        .replace(/\b[A-Za-z0-9+/]{512,}={0,2}\b/g, '[LARGE ENCODED DATA REDACTED]')
+        .replace(
+            /(["']?(?:api[-_]?key|access[-_]?token|auth(?:orization)?|password|secret)["']?\s*[:=]\s*["']?)([^\s,"'&}]+)/gi,
+            '$1[REDACTED]'
+        )
+        .replace(/([?&](?:key|api_key|token|access_token|secret)=)[^&#\s]*/gi, '$1[REDACTED]')
+        .replace(/\b(sk-[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+/g, '$1…[REDACTED]')
+    return value.length > maxMessageLength ? `${value.slice(0, maxMessageLength)}…` : value
+}
 
 export enum LogLevel {
     INFO,
@@ -35,7 +58,10 @@ export namespace Logger {
             (set, get) => ({
                 logs: [],
                 addLog: (entry) => {
-                    const newlogs = [...get().logs, entry]
+                    const newlogs = [
+                        ...get().logs,
+                        { ...entry, message: redactLogMessage(entry.message) },
+                    ]
                     if (newlogs.length > maxloglength) newlogs.shift()
                     set({ logs: newlogs })
                 },
@@ -46,13 +72,19 @@ export namespace Logger {
             {
                 name: Storage.Logs,
                 storage: createMMKVStorage(),
-                version: 1,
+                version: 2,
                 partialize: (state) => ({
                     logs: state.logs,
                 }),
-                migrate: async (persistedState: any, version) => {
-                    //no migrations yet
-                },
+                migrate: (persistedState: any) => ({
+                    ...persistedState,
+                    logs: Array.isArray(persistedState?.logs)
+                        ? persistedState.logs.map((entry: LogEntry) => ({
+                              ...entry,
+                              message: redactLogMessage(entry?.message),
+                          }))
+                        : [],
+                }),
             }
         )
     )
@@ -70,7 +102,7 @@ export namespace Logger {
 
     const createLog = (data: string, level: LogLevel): LogEntry => {
         const timestamp = `[${new Date().toTimeString().substring(0, 8)}]`
-        return { timestamp: timestamp, message: data, level: level }
+        return { timestamp: timestamp, message: redactLogMessage(data), level: level }
     }
 
     const printLog = (log: LogEntry) => {
@@ -80,7 +112,10 @@ export namespace Logger {
     export const info = (data: string) => {
         const logItem = createLog(data, LogLevel.INFO)
         printLog(logItem)
-        insertLogs(logItem)
+        // Print Context can route full prompts through existing info call sites.
+        // Keep that debugging output ephemeral rather than writing chat content to
+        // the persistent/exportable log store.
+        if (!mmkv.getBoolean(AppSettings.PrintContext)) insertLogs(logItem)
     }
 
     export const infoToast = (data: string) => {

@@ -1,5 +1,5 @@
 module.exports = {
-    input: ['app/**/*.{js,jsx,ts,tsx}'],
+    input: ['app/**/*.{js,jsx,ts,tsx}', 'src/**/*.{js,jsx,ts,tsx}'],
     output: '.app/locales',
     options: {
         debug: false,

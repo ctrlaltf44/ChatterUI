@@ -24,6 +24,7 @@ export type SamplerStateProps = {
     configList: SamplerConfig[]
     updateCurrentConfig: (preset: SamplerConfig) => void
     addSamplerConfig: (preset: SamplerConfig) => void
+    addSamplerConfigInactive: (preset: SamplerConfig) => void
     deleteSamplerConfig: (index: number) => void
     setConfig: (index: number) => void
     fixConfigs: () => void
@@ -45,6 +46,17 @@ export namespace SamplersManager {
                     set((state) => ({
                         configList: [...state.configList, config],
                         currentConfigIndex: state.configList.length,
+                    }))
+                },
+                addSamplerConfigInactive: (config) => {
+                    const configs = get().configList
+                    if (configs.some((item) => item.name === config.name)) {
+                        Logger.errorToast(`Sampler Config "${config.name}" already exists!`)
+                        return
+                    }
+                    config.data = fixSamplerConfig(config.data)
+                    set((state) => ({
+                        configList: [...state.configList, config],
                     }))
                 },
                 deleteSamplerConfig: (index) => {
@@ -96,6 +108,7 @@ export namespace SamplersManager {
             currentPresetIndex: currentConfigIndex,
             samplerConfigs,
             addSamplerConfig,
+            addSamplerConfigInactive,
             deleteSamplerConfig,
             changeConfig,
             updateCurrentConfig,
@@ -105,6 +118,7 @@ export namespace SamplersManager {
                 currentPresetIndex: state.currentConfigIndex,
                 samplerConfigs: state.configList,
                 addSamplerConfig: state.addSamplerConfig,
+                addSamplerConfigInactive: state.addSamplerConfigInactive,
                 deleteSamplerConfig: state.deleteSamplerConfig,
                 changeConfig: state.setConfig,
                 updateCurrentConfig: state.updateCurrentConfig,
@@ -117,6 +131,7 @@ export namespace SamplersManager {
         return {
             currentConfigIndex,
             addSamplerConfig,
+            addSamplerConfigInactive,
             deleteSamplerConfig,
             changeConfig,
             updateCurrentConfig,
@@ -125,9 +140,26 @@ export namespace SamplersManager {
         }
     }
 
-    export function getCurrentSampler() {
-        return useSamplerStore.getState().configList[useSamplerStore.getState().currentConfigIndex]
-            .data
+    export function getCurrentSampler(pairedSamplerName?: string) {
+        const state = useSamplerStore.getState()
+        const pairedSampler = pairedSamplerName
+            ? state.configList.find((config) => config.name === pairedSamplerName)
+            : undefined
+        return (
+            pairedSampler?.data ??
+            state.configList[state.currentConfigIndex]?.data ??
+            state.configList[0]?.data ??
+            defaultSamplerConfig
+        )
+    }
+
+    export function setConfigByName(name?: string) {
+        if (!name) return false
+        const state = useSamplerStore.getState()
+        const index = state.configList.findIndex((config) => config.name === name)
+        if (index === -1) return false
+        state.setConfig(index)
+        return true
     }
 
     export function useCurrentSampler(): SamplerConfig | undefined {

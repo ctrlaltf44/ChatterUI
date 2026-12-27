@@ -38,6 +38,7 @@ export enum SamplerID {
     GENERATED_LENGTH = 'genamt',
     DYNATEMP_RANGE = 'dynatemp_range',
     SMOOTHING_FACTOR = 'smoothing_factor',
+    SMOOTH_STREAMING = 'smooth_streaming',
     DRY_MULTIPLIER = 'dry_multiplier',
     DRY_BASE = 'dry_base',
     DRY_ALLOWED_LENGTH = 'dry_allowed_length',
@@ -56,6 +57,21 @@ export enum SamplerID {
     REASONING_EXCLUDE = 'reasoning_exclude',
 
     ENABLE_THINKING = 'enable_thinking',
+
+    // KoboldCPP specific
+    NSIGMA = 'nsigma',
+    DYNATEMP_EXPONENT = 'dynatemp_exponent',
+    SMOOTHING_CURVE = 'smoothing_curve',
+    ADAPTIVE_TARGET = 'adaptive_target',
+    ADAPTIVE_DECAY = 'adaptive_decay',
+    CUSTOM_TOKEN_BANS = 'custom_token_bans',
+    LOGIT_BIAS = 'logit_bias',
+    SAMPLER_ORDER = 'sampler_order',
+    MEMORY = 'memory',
+    TRIM_STOP = 'trim_stop',
+    RENDER_SPECIAL = 'render_special',
+    BYPASS_EOS = 'bypass_eos',
+    GRAMMAR_RETAIN_STATE = 'grammar_retain_state',
 }
 
 type InputType = 'slider' | 'textinput' | 'checkbox' | 'custom' | 'split' | 'selector'
@@ -386,6 +402,20 @@ export const Samplers = {
             precision: 2,
         },
     },
+    [SamplerID.SMOOTH_STREAMING]: {
+        internalID: SamplerID.SMOOTH_STREAMING,
+        friendlyName: 'Smooth Streaming',
+        inputType: 'slider',
+        macro: '{{smooth_streaming}}',
+        values: {
+            type: 'float',
+            min: 0,
+            max: 10,
+            default: 0,
+            step: 0.1,
+            precision: 1,
+        },
+    },
     [SamplerID.TYPICAL]: {
         internalID: SamplerID.TYPICAL,
         friendlyName: 'Typical Sampling',
@@ -585,7 +615,7 @@ export const Samplers = {
     // THIS MAY BE AN ARRAY OBJECT
     [SamplerID.BANNED_TOKENS]: {
         internalID: SamplerID.BANNED_TOKENS,
-        friendlyName: 'Banned Tokens',
+        friendlyName: 'Banned Phrases (one per line)',
         inputType: 'textinput',
         macro: '{{banned_tokens}}',
         values: {
@@ -600,9 +630,9 @@ export const Samplers = {
         macro: '{{guidance_scale}}',
         values: {
             type: 'float',
-            min: 0.01,
+            min: 0,
             max: 4,
-            default: 0.01,
+            default: 1,
             step: 0.01,
             precision: 2,
         },
@@ -770,6 +800,97 @@ export const Samplers = {
             type: 'boolean',
             default: true,
         },
+    },
+    [SamplerID.NSIGMA]: {
+        internalID: SamplerID.NSIGMA,
+        friendlyName: 'Top N-Sigma',
+        inputType: 'slider',
+        macro: '{{nsigma}}',
+        values: { type: 'float', min: 0, max: 5, default: 0, step: 0.01, precision: 2 },
+    },
+    [SamplerID.DYNATEMP_EXPONENT]: {
+        internalID: SamplerID.DYNATEMP_EXPONENT,
+        friendlyName: 'Dynatemp Exponent',
+        inputType: 'slider',
+        macro: '{{dynatemp_exponent}}',
+        values: { type: 'float', min: 0.01, max: 5, default: 1, step: 0.01, precision: 2 },
+    },
+    [SamplerID.SMOOTHING_CURVE]: {
+        internalID: SamplerID.SMOOTHING_CURVE,
+        friendlyName: 'Smoothing Curve',
+        inputType: 'slider',
+        macro: '{{smoothing_curve}}',
+        values: { type: 'float', min: 1, max: 10, default: 1, step: 0.01, precision: 2 },
+    },
+    [SamplerID.ADAPTIVE_TARGET]: {
+        internalID: SamplerID.ADAPTIVE_TARGET,
+        friendlyName: 'Adaptive-P Target (-1 = off)',
+        inputType: 'slider',
+        macro: '{{adaptive_target}}',
+        values: { type: 'float', min: -1, max: 1, default: -1, step: 0.01, precision: 2 },
+    },
+    [SamplerID.ADAPTIVE_DECAY]: {
+        internalID: SamplerID.ADAPTIVE_DECAY,
+        friendlyName: 'Adaptive-P Decay',
+        inputType: 'slider',
+        macro: '{{adaptive_decay}}',
+        values: { type: 'float', min: 0.01, max: 0.99, default: 0.9, step: 0.01, precision: 2 },
+    },
+    [SamplerID.CUSTOM_TOKEN_BANS]: {
+        internalID: SamplerID.CUSTOM_TOKEN_BANS,
+        friendlyName: 'Banned Token IDs (comma separated)',
+        inputType: 'textinput',
+        macro: '{{custom_token_bans}}',
+        values: { type: 'string', default: '' },
+    },
+    [SamplerID.LOGIT_BIAS]: {
+        internalID: SamplerID.LOGIT_BIAS,
+        friendlyName: 'Logit Bias (JSON, e.g. {"1234": -100})',
+        inputType: 'textinput',
+        macro: '{{logit_bias}}',
+        values: { type: 'string', default: '' },
+    },
+    [SamplerID.SAMPLER_ORDER]: {
+        internalID: SamplerID.SAMPLER_ORDER,
+        friendlyName: 'Sampler Order (e.g. 6,0,1,3,4,2,5)',
+        inputType: 'textinput',
+        macro: '{{sampler_order}}',
+        values: { type: 'string', default: '' },
+    },
+    [SamplerID.MEMORY]: {
+        internalID: SamplerID.MEMORY,
+        friendlyName: 'Memory (always prepended)',
+        inputType: 'textinput',
+        macro: '{{memory}}',
+        values: { type: 'string', default: '' },
+    },
+    [SamplerID.TRIM_STOP]: {
+        internalID: SamplerID.TRIM_STOP,
+        friendlyName: 'Trim Stop Sequences',
+        inputType: 'checkbox',
+        macro: '{{trim_stop}}',
+        values: { type: 'boolean', default: true },
+    },
+    [SamplerID.RENDER_SPECIAL]: {
+        internalID: SamplerID.RENDER_SPECIAL,
+        friendlyName: 'Render Special Tokens',
+        inputType: 'checkbox',
+        macro: '{{render_special}}',
+        values: { type: 'boolean', default: false },
+    },
+    [SamplerID.BYPASS_EOS]: {
+        internalID: SamplerID.BYPASS_EOS,
+        friendlyName: 'Bypass EOS (generate past EOS)',
+        inputType: 'checkbox',
+        macro: '{{bypass_eos}}',
+        values: { type: 'boolean', default: false },
+    },
+    [SamplerID.GRAMMAR_RETAIN_STATE]: {
+        internalID: SamplerID.GRAMMAR_RETAIN_STATE,
+        friendlyName: 'Retain Grammar State',
+        inputType: 'checkbox',
+        macro: '{{grammar_retain_state}}',
+        values: { type: 'boolean', default: false },
     },
 } as const
 

@@ -22,6 +22,12 @@ export const setupNotifications = () => {
     })
 }
 
+const isNotificationPermissionGranted = (
+    permission: Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>
+) => {
+    return 'granted' in permission && permission.granted === true
+}
+
 export async function registerForPushNotificationsAsync() {
     if (Platform.OS === 'android') {
         await Notifications.setNotificationChannelAsync('chatterUI', {
@@ -32,13 +38,13 @@ export async function registerForPushNotificationsAsync() {
         })
     }
 
-    const { status: existingStatus } = await Notifications.getPermissionsAsync()
-    let finalStatus = existingStatus
-    if (existingStatus !== 'granted') {
-        const { status } = await Notifications.requestPermissionsAsync()
-        finalStatus = status
+    const existingPermission = await Notifications.getPermissionsAsync()
+    let granted = isNotificationPermissionGranted(existingPermission)
+    if (!granted) {
+        const requestedPermission = await Notifications.requestPermissionsAsync()
+        granted = isNotificationPermissionGranted(requestedPermission)
     }
-    if (finalStatus !== 'granted') {
+    if (!granted) {
         Alert.alert({
             title: 'Permission Required',
             description: 'ChatterUI requires permissions to send you notifications.',
@@ -79,7 +85,7 @@ export function useAppStateNotificationObserver() {
                 try {
                     await loadChat(chatId)
                     await setCard(characterId)
-                    router.navigate('/screens/ChatScreen')
+                    router.navigate('/chat')
                     Notifications.clearLastNotificationResponse()
                 } catch (e) {
                     Logger.error('Failed to load chat: ' + e)

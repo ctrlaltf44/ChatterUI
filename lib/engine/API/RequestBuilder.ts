@@ -2,7 +2,6 @@ import merge from 'lodash.merge'
 
 import { SamplerConfigData, SamplerID, Samplers } from '@lib/constants/SamplerData'
 import { InstructType } from '@lib/state/Instructs'
-import { SamplersManager } from '@lib/state/SamplerState'
 import { getNestedValue } from '@lib/utils/Parsing'
 
 import { APIConfiguration, APISampler, APIValues } from './APIBuilder.types'
@@ -31,21 +30,72 @@ export const buildRequest = async ({
 }: RequestBuilderParams) => {
     const samplerFields = getSamplerFields(apiConfig, apiValues, samplers)
     const fields = await buildFields(apiConfig, apiValues, samplerFields, stopSequence, prompt)
+    const modelOverride = getPresetModelOverride(instruct)
+    if (modelOverride && typeof fields.model.model === 'string') {
+        fields.model = { ...fields.model, model: modelOverride }
+    }
+    let request
 
     switch (apiConfig.payload.type) {
         case 'openai':
-            return openAIRequest(fields)
+            request = await openAIRequest(fields)
+            break
         case 'ollama':
-            return ollamaRequest(fields)
+            request = await ollamaRequest(fields)
+            break
         case 'cohere':
-            return cohereRequest(apiConfig, fields)
+            request = await cohereRequest(apiConfig, fields)
+            break
         case 'horde':
-            return hordeRequest(fields)
+            request = await hordeRequest(fields)
+            break
         case 'claude':
-            return claudeRequest(apiConfig, instruct, fields)
+            request = await claudeRequest(apiConfig, instruct, fields)
+            break
         case 'custom':
-            return customRequest(apiConfig, apiValues, fields)
+            request = await customRequest(apiConfig, apiValues, fields, samplers, modelOverride)
+            break
     }
+
+    return applySillyTavernClaudeRequestParity(request, apiConfig, instruct)
+}
+
+const applySillyTavernClaudeRequestParity = (
+    request: unknown,
+    config: APIConfiguration,
+    instruct: InstructType
+) => {
+    if (
+        instruct.format_mode !== 'sillytavern_openai' ||
+        config.payload.type !== 'openai' ||
+        !request ||
+        typeof request !== 'object' ||
+        Array.isArray(request)
+    ) {
+        return request
+    }
+
+    const body = request as Record<string, unknown>
+    if (typeof body.model !== 'string' || !/^claude-opus-4-7(?:$|[-:])/i.test(body.model)) {
+        return request
+    }
+
+    if (body.max_tokens === undefined && body.max_completion_tokens !== undefined) {
+        body.max_tokens = body.max_completion_tokens
+    }
+
+    delete body.max_completion_tokens
+    delete body.reasoning
+    delete body.reasoning_effort
+    delete body.verbosity
+    delete body.top_a
+    delete body.top_k
+    delete body.min_p
+    delete body.repetition_penalty
+
+    if (typeof body.seed === 'number' && body.seed < 0) delete body.seed
+
+    return body
 }
 
 const openAIRequest = async ({ payloadFields, model, stop, prompt }: Field) => {
@@ -117,22 +167,109 @@ const claudeRequest = async (
         config.request.completionType.type === 'chatCompletions'
             ? config.request.completionType.systemRole
             : 'system'
+    const userRole =
+        config.request.completionType.type === 'chatCompletions'
+            ? config.request.completionType.userRole
+            : 'user'
+    const assistantRole =
+        config.request.completionType.type === 'chatCompletions'
+            ? config.request.completionType.assistantRole
+            : 'assistant'
+    const contentName =
+        config.request.completionType.type === 'chatCompletions'
+            ? config.request.completionType.contentName
+            : 'content'
     const promptObject = prompt?.[config.request.promptKey]
+    const normalizedPrompt = Array.isArray(promptObject)
+        ? normalizeClaudeMessages(promptObject, {
+              systemRole,
+              userRole,
+              assistantRole,
+              contentName,
+          })
+        : { systemMessages: [], messages: undefined }
     const finalPrompt = Array.isArray(promptObject)
         ? {
-              [config.request.promptKey]: promptObject.filter(
-                  (item) => item.role !== systemRole && item['content']
-              ),
+              [config.request.promptKey]: normalizedPrompt.messages,
           }
         : prompt
     return {
-        system: systemPrompt,
+        system:
+            normalizedPrompt.systemMessages.length > 0
+                ? normalizedPrompt.systemMessages.join('\n')
+                : systemPrompt,
         ...payloadFields,
         stream: true,
         ...model,
         ...stop,
         ...finalPrompt,
     }
+}
+
+const normalizeClaudeMessages = (
+    messages: Message[],
+    {
+        systemRole,
+        userRole,
+        assistantRole,
+        contentName,
+    }: {
+        systemRole: string
+        userRole: string
+        assistantRole: string
+        contentName: string
+    }
+) => {
+    const systemMessages: string[] = []
+    const normalizedMessages: Message[] = []
+
+    for (const message of messages) {
+        const content = message[contentName]
+        if (!content || (typeof content === 'string' && !content.trim())) continue
+
+        if (message.role === systemRole) {
+            const text = contentToText(content)
+            if (text) systemMessages.push(text)
+            continue
+        }
+
+        if (message.role !== userRole && message.role !== assistantRole) continue
+
+        if (message.role === assistantRole && normalizedMessages.length === 0) {
+            const text = contentToText(content)
+            if (text) systemMessages.push(text)
+            continue
+        }
+
+        const previous = normalizedMessages[normalizedMessages.length - 1]
+        if (previous?.role === message.role) {
+            previous[contentName] = mergeContent(previous[contentName], content)
+            continue
+        }
+
+        normalizedMessages.push({ ...message, [contentName]: content })
+    }
+
+    return { systemMessages: systemMessages, messages: normalizedMessages }
+}
+
+const contentToText = (content: Message[string]) => {
+    if (typeof content === 'string') return content.trim()
+    if (!Array.isArray(content)) return ''
+    return content
+        .flatMap((item) => ('text' in item ? [item.text] : []))
+        .join('\n')
+        .trim()
+}
+
+const mergeContent = (previous: Message[string], next: Message[string]) => {
+    if (typeof previous === 'string' && typeof next === 'string') return `${previous}\n${next}`
+    if (Array.isArray(previous) && Array.isArray(next)) return [...previous, ...next]
+    if (Array.isArray(previous) && typeof next === 'string')
+        return [...previous, { type: 'text' as const, text: next }]
+    if (typeof previous === 'string' && Array.isArray(next))
+        return [{ type: 'text' as const, text: previous }, ...next]
+    return previous
 }
 
 const hordeRequest = async ({ payloadFields, model, stop, prompt }: Field) => {
@@ -159,38 +296,35 @@ const hordeRequest = async ({ payloadFields, model, stop, prompt }: Field) => {
 const customRequest = async (
     config: APIConfiguration,
     values: APIValues,
-    { stop, prompt }: Field
+    { stop, prompt }: Field,
+    sampler: SamplerConfigData,
+    modelOverride = ''
 ) => {
     if (config.payload.type !== 'custom') return {}
-    const modelName = getModelName(config, values)
+    const modelName = modelOverride || getModelName(config, values)
 
-    let length = 0
-
-    const sampler = SamplersManager.getCurrentSampler()
-
-    if (config.model.useModelContextLength) {
-        length = getModelContextLength(config, values) ?? 0
-    } else {
-        length = sampler[SamplerID.CONTEXT_LENGTH]
+    let responseBody = config.payload.customPayload
+    const replaceJSONMacro = (macro: string, value: unknown) => {
+        const serialized = JSON.stringify(value ?? '')
+        responseBody = responseBody
+            .replaceAll(`"${macro}"`, serialized)
+            .replaceAll(macro, serialized)
     }
 
-    const responseBody = config.payload.customPayload
+    replaceJSONMacro('{{generated_length}}', sampler[SamplerID.GENERATED_LENGTH])
+    for (const item of config.request.samplerFields) {
+        replaceJSONMacro(Samplers[item.samplerID].macro, sampler?.[item.samplerID])
+    }
+    replaceJSONMacro('{{stop}}', stop[config.request.stopKey] ?? [])
+    replaceJSONMacro('{{prompt}}', prompt[config.request.promptKey])
+    replaceJSONMacro('{{model}}', modelName)
 
-    responseBody.replaceAll('{{generated_length}}', `${length}`)
-
-    config.request.samplerFields.map((item) => {
-        responseBody.replaceAll(
-            Samplers[item.samplerID].macro,
-            sampler?.[item.samplerID]?.toString() ?? ''
-        )
-    })
-    responseBody.replaceAll('{{stop}}', stop.toString())
-    responseBody.replaceAll(
-        '{{prompt}}',
-        typeof prompt === 'object' ? JSON.stringify(prompt) : prompt
-    )
-    responseBody.replaceAll('{{model}}', modelName.toString())
-    return responseBody
+    // Fail before transport rather than emitting malformed or non-object JSON.
+    const parsed = JSON.parse(responseBody)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Custom payload must produce a JSON object')
+    }
+    return JSON.stringify(parsed)
 }
 
 type Field = Awaited<ReturnType<typeof buildFields>>
@@ -209,7 +343,8 @@ const buildFields = async (
           }
         : {}
     // Stop Sequence
-    const stop = config.request.useStop ? { [config.request.stopKey]: stopSeq } : {}
+    const stop =
+        config.request.useStop && stopSeq.length > 0 ? { [config.request.stopKey]: stopSeq } : {}
 
     // Seed Data
     const seedObject = config.request.samplerFields.filter(
@@ -217,7 +352,10 @@ const buildFields = async (
     )
 
     if (seedObject[0] && config.request.removeSeedifNegative) {
-        delete payloadFields?.[seedObject?.[0].externalName]
+        const seedValue = payloadFields?.[seedObject[0].externalName]
+        if (typeof seedValue === 'number' && seedValue < 0) {
+            delete payloadFields?.[seedObject[0].externalName]
+        }
     }
 
     // Context Length
@@ -241,6 +379,18 @@ const buildFields = async (
     const prompt = { [config.request.promptKey]: promptData }
 
     return { payloadFields, model, stop, prompt, length }
+}
+
+// SillyTavern preset setting: send this model name instead of the connection's model.
+const getPresetModelOverride = (instruct: InstructType) => {
+    if (instruct.format_mode !== 'sillytavern_openai') return ''
+    try {
+        const settings = JSON.parse(instruct.sillytavern_settings_json || '{}')
+        const value = settings?.chatterui_model_override
+        return typeof value === 'string' ? value.trim() : ''
+    } catch {
+        return ''
+    }
 }
 
 const getModelName = (config: APIConfiguration, values: APIValues) => {
@@ -269,18 +419,44 @@ const getSamplerFields = (
         max_length = getModelContextLength(config, values)
     }
 
-    return config.request.samplerFields
-        .map((item: APISampler) => {
+    const fields = config.request.samplerFields
+        .map((item: APISampler): SamplerField => {
             const value = samplers[item.samplerID]
             const samplerItem = Samplers[item.samplerID]
-            let cleanvalue = value
+            let cleanvalue: unknown = value
             if (typeof value === 'number')
                 if (item.samplerID === 'max_length' && max_length) {
                     cleanvalue = Math.min(value, max_length)
                 } else if (samplerItem.values.type === 'integer') cleanvalue = Math.floor(value)
-            if (item.samplerID === SamplerID.DRY_SEQUENCE_BREAK) {
-                //@ts-expect-error. This is due to a migration
-                cleanvalue = (value as string).split(',')
+
+            switch (item.samplerID) {
+                case SamplerID.DRY_SEQUENCE_BREAK:
+                    cleanvalue = parseStringList(value, ',', false)
+                    break
+                case SamplerID.BANNED_TOKENS:
+                    cleanvalue = parseStringList(value, '\n')
+                    break
+                case SamplerID.SAMPLER_ORDER: {
+                    const order = parseStringList(value, ',').map((v) => Number(v))
+                    if (order.length === 0) return {}
+                    // Invalid order is dropped so KoboldCPP falls back to its default.
+                    if (order.some((v) => !Number.isInteger(v) || v < 0)) return {}
+                    cleanvalue = order
+                    break
+                }
+                case SamplerID.LOGIT_BIAS: {
+                    if (typeof value !== 'string' || !value.trim()) return {}
+                    try {
+                        const parsed = JSON.parse(value)
+                        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+                            throw new Error()
+                        cleanvalue = parsed
+                    } catch {
+                        // Malformed JSON is dropped rather than sent as a string.
+                        return {}
+                    }
+                    break
+                }
             }
 
             if (item.samplerID === SamplerID.REASONING_EFFORT && cleanvalue === 'disabled') {
@@ -294,11 +470,41 @@ const getSamplerFields = (
                 return {}
             }
             if (reasoning.includes(item.samplerID)) {
-                return { reasoning: { [item.externalName]: cleanvalue } }
+                return { reasoning: { [item.externalName]: cleanvalue as SamplerField[string] } }
             }
-            return { [item.externalName]: cleanvalue }
+            return { [item.externalName]: cleanvalue as SamplerField[string] }
         })
-        .reduce((acc, obj) => merge(acc, obj), {})
+        .reduce((acc, obj) => merge(acc, obj), {} as SamplerField)
+
+    // CFG only does anything with a negative prompt. Without one, an off-default
+    // scale just disables backend fast paths, so leave the field out.
+    const negativePrompt = config.request.samplerFields.find(
+        (item) => item.samplerID === SamplerID.NEGATIVE_PROMPT
+    )
+    const guidance = config.request.samplerFields.find(
+        (item) => item.samplerID === SamplerID.GUIDANCE_SCALE
+    )
+    if (guidance && negativePrompt && !String(fields[negativePrompt.externalName] ?? '').trim()) {
+        delete fields[guidance.externalName]
+    }
+    return fields
+}
+
+// Accepts either a JSON string array or a delimiter separated list. Empty entries are dropped.
+const parseStringList = (value: unknown, delimiter: string, trim = true): string[] => {
+    if (Array.isArray(value)) return value.map(String).filter((v) => v.length > 0)
+    if (typeof value !== 'string') return []
+    const trimmed = value.trim()
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        try {
+            const parsed = JSON.parse(trimmed)
+            if (Array.isArray(parsed)) return parsed.map(String).filter((v) => v.length > 0)
+        } catch {}
+    }
+    return value
+        .split(delimiter)
+        .map((v) => (trim ? v.trim() : v))
+        .filter((v) => v.length > 0)
 }
 
 const reasoning = [

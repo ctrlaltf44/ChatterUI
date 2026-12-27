@@ -1,5 +1,14 @@
 import { SamplerID } from '@lib/constants/SamplerData'
 
+export type SillyTavernGenerationType =
+    | 'normal'
+    | 'continue'
+    | 'regenerate'
+    | 'impersonate'
+    | 'quiet'
+    | 'swipe'
+    | string
+
 export type APISampler = {
     samplerID: SamplerID
     externalName: string

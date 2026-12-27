@@ -86,25 +86,7 @@ export const enum Global {
     CohereKey = 'coherekey',
     CohereModel = 'coheremodel', */
 
-    // Local - deprecated with move to EngineData
-
-    // object containing model info object based on db schema, needed for auto-loading
-    // LocalModel = 'localmodel',
-    // preset values for model cpu specs
-    // LocalPreset = 'localpreset',
-    // whether or not a KV cache has been loaded
-    // LocalSessionLoaded = 'localsessionloaded',
-
     // Logs = 'logs', // moved to zustand state
-
-    // Moved to Zustand state
-    // TTSSpeaker = 'ttsspeaker',
-    // TTSEnable = 'ttsenable',
-    // TTSAuto = `ttsauto`,
-    // TTSAutoStart = 'ttsautostart', // moved autoTTS to zustand state
-
-    // Management
-    // AppMode = 'appmode', // moved to zustand state
 
     CpuFeatures = 'cpufeatures',
     CPUThreads = 'constants-cpu-threads',
@@ -117,10 +99,8 @@ export enum AppSettings {
     AnimateEditor = 'animateeditor',
     CreateFirstMes = 'createfirstmes',
     ChatOnStartup = 'chatonstartup',
-    AutoLoadLocal = 'autoloadlocal',
     AutoScroll = 'autoscroll',
     SendOnEnter = 'sendonenter',
-    SaveLocalKV = 'savelocalkv',
     PrintContext = 'printcontext',
     CreateDefaultCard = 'createdefaultcard',
     BypassContextLength = 'bypasscontextlength',
@@ -131,10 +111,7 @@ export enum AppSettings {
     LocallyAuthenticateUser = 'localauthuser',
     UnlockOrientation = 'unlockorientation',
     UseLegacyAPI = 'uselegacyapi',
-    ShowModelInChat = 'showmodelinchat',
     ShowTags = 'showtags',
-    UseModelTemplate = 'useModelTemplate',
-    ShowTokenPerSecond = 'showtokenpersecond',
     AutoLoadUser = 'autoloaduser',
     QuickDelete = 'settings-quickdelete',
     UseTagHider = 'settings-usetaghider',
@@ -150,14 +127,12 @@ export enum AppSettings {
  */
 export const AppSettingsDefault: Record<AppSettings, boolean> = {
     [AppSettings.AnimateEditor]: true,
-    [AppSettings.AutoLoadLocal]: false,
     [AppSettings.AutoScroll]: true,
     [AppSettings.ChatOnStartup]: false,
     [AppSettings.CreateFirstMes]: true,
     [AppSettings.DarkMode]: true,
     [AppSettings.DevMode]: false,
     [AppSettings.SendOnEnter]: false,
-    [AppSettings.SaveLocalKV]: false,
     [AppSettings.PrintContext]: false,
     [AppSettings.CreateDefaultCard]: true,
     [AppSettings.BypassContextLength]: false,
@@ -168,10 +143,7 @@ export const AppSettingsDefault: Record<AppSettings, boolean> = {
     [AppSettings.ShowNotificationText]: false,
     [AppSettings.UnlockOrientation]: false,
     [AppSettings.UseLegacyAPI]: false,
-    [AppSettings.ShowModelInChat]: false,
     [AppSettings.ShowTags]: false,
-    [AppSettings.UseModelTemplate]: true,
-    [AppSettings.ShowTokenPerSecond]: true,
     [AppSettings.AutoLoadUser]: true,
     [AppSettings.QuickDelete]: false,
     [AppSettings.UseTagHider]: true,

@@ -7,6 +7,8 @@ import { AppSettings } from '@lib/constants/GlobalValues'
 import { Storage } from '@lib/enums/Storage'
 import { createMMKVStorage } from '@lib/storage/MMKV'
 
+const EMPTY_HIDDEN_TAGS: string[] = []
+
 interface TagHiderStoreProps {
     tags: string[]
     setTags: (newTags: string[]) => void
@@ -33,7 +35,7 @@ export namespace TagHider {
     export const useHiddenTags = () => {
         const [tagHider] = useMMKVBoolean(AppSettings.UseTagHider)
         const tags = TagHider.useTagHiderStore(useShallow((state) => state.tags))
-        if (!tagHider) return []
+        if (!tagHider) return EMPTY_HIDDEN_TAGS
         return tags
     }
 }

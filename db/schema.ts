@@ -1,41 +1,60 @@
 import { relations } from 'drizzle-orm'
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 // TAVERN V2 SPEC
 
-export const characters = sqliteTable('characters', {
-    id: integer('id', { mode: 'number' }).notNull().primaryKey(),
-    type: text('type', { enum: ['user', 'character'] }).notNull(),
+export const characters = sqliteTable(
+    'characters',
+    {
+        id: integer('id', { mode: 'number' }).notNull().primaryKey(),
+        type: text('type', { enum: ['user', 'character'] }).notNull(),
 
-    name: text('name').notNull().default('User'),
-    description: text('description').notNull().default(''),
-    first_mes: text('first_mes').notNull().default(''),
-    mes_example: text('mes_example').notNull().default(''),
-    creator_notes: text('creator_notes').notNull().default(''),
-    system_prompt: text('system_prompt').notNull().default(''),
-    scenario: text('scenario').notNull().default(''),
-    personality: text('personality').notNull().default(''),
-    post_history_instructions: text('post_history_instructions').notNull().default(''),
-    //character_book: text('character_book').default(''),
-    image_id: integer('image_id', { mode: 'number' })
-        .notNull()
-        .$defaultFn(() => Date.now()),
-    creator: text('creator').notNull().default(''),
-    character_version: text('character_version').notNull().default(''),
-    last_modified: integer('last_modified', { mode: 'number' })
-        .$defaultFn(() => Date.now())
-        .$onUpdateFn(() => Date.now()),
-    // addition 15/8/2025
-    background_image: integer('background_image', { mode: 'number' }),
-})
+        name: text('name').notNull().default('User'),
+        profile_name: text('profile_name').notNull().default(''),
+        description: text('description').notNull().default(''),
+        first_mes: text('first_mes').notNull().default(''),
+        mes_example: text('mes_example').notNull().default(''),
+        creator_notes: text('creator_notes').notNull().default(''),
+        system_prompt: text('system_prompt').notNull().default(''),
+        system_prompt_override_enabled: integer('system_prompt_override_enabled', {
+            mode: 'boolean',
+        })
+            .notNull()
+            .default(true),
+        scenario: text('scenario').notNull().default(''),
+        personality: text('personality').notNull().default(''),
+        post_history_instructions: text('post_history_instructions').notNull().default(''),
+        //character_book: text('character_book').default(''),
+        image_id: integer('image_id', { mode: 'number' })
+            .notNull()
+            .$defaultFn(() => Date.now()),
+        creator: text('creator').notNull().default(''),
+        character_version: text('character_version').notNull().default(''),
+        favorite: integer('favorite', { mode: 'boolean' }).notNull().default(false),
+        last_modified: integer('last_modified', { mode: 'number' })
+            .$defaultFn(() => Date.now())
+            .$onUpdateFn(() => Date.now()),
+        // addition 15/8/2025
+        background_image: integer('background_image', { mode: 'number' }),
+    },
+    (table) => [
+        index('characters_type_modified_idx').on(table.type, table.last_modified),
+        index('characters_type_name_idx').on(table.type, table.name),
+        index('characters_type_creator_idx').on(table.type, table.creator),
+    ]
+)
 
-export const characterGreetings = sqliteTable('character_greetings', {
-    id: integer('id', { mode: 'number' }).notNull().primaryKey(),
-    character_id: integer('character_id')
-        .notNull()
-        .references(() => characters.id, { onDelete: 'cascade' }),
-    greeting: text('greeting').notNull(),
-})
+export const characterGreetings = sqliteTable(
+    'character_greetings',
+    {
+        id: integer('id', { mode: 'number' }).notNull().primaryKey(),
+        character_id: integer('character_id')
+            .notNull()
+            .references(() => characters.id, { onDelete: 'cascade' }),
+        greeting: text('greeting').notNull(),
+    },
+    (table) => [index('character_greetings_character_id_idx').on(table.character_id)]
+)
 
 export const tags = sqliteTable('tags', {
     id: integer('id', { mode: 'number' }).notNull().primaryKey(),
@@ -52,9 +71,10 @@ export const characterTags = sqliteTable(
             .notNull()
             .references(() => tags.id, { onDelete: 'cascade' }),
     },
-    (table) => {
-        return { pk: primaryKey({ columns: [table.character_id, table.tag_id] }) }
-    }
+    (table) => [
+        primaryKey({ columns: [table.character_id, table.tag_id] }),
+        index('character_tags_tag_id_idx').on(table.tag_id),
+    ]
 )
 
 export const characterRelations = relations(characters, ({ many }) => ({
@@ -88,56 +108,69 @@ export const tagsRelations = relations(tags, ({ many }) => ({
 
 // CHATS
 
-export const chats = sqliteTable('chats', {
-    id: integer('id', { mode: 'number' }).primaryKey().notNull(),
-    create_date: integer('create_date', { mode: 'timestamp' })
-        .notNull()
-        .$defaultFn(() => new Date()),
-    character_id: integer('character_id', { mode: 'number' })
-        .notNull()
-        .references(() => characters.id, { onDelete: 'cascade' }),
-    user_id: integer('user_id', { mode: 'number' }),
-    last_modified: integer('last_modified', { mode: 'number' })
-        .$defaultFn(() => Date.now())
-        .$onUpdateFn(() => Date.now()),
-    name: text('name').notNull().default('New Chat'),
-    scroll_offset: integer('scroll_offset', { mode: 'number' }).notNull().default(0),
-})
+export const chats = sqliteTable(
+    'chats',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey().notNull(),
+        create_date: integer('create_date', { mode: 'timestamp' })
+            .notNull()
+            .$defaultFn(() => new Date()),
+        character_id: integer('character_id', { mode: 'number' })
+            .notNull()
+            .references(() => characters.id, { onDelete: 'cascade' }),
+        user_id: integer('user_id', { mode: 'number' }),
+        last_modified: integer('last_modified', { mode: 'number' })
+            .$defaultFn(() => Date.now())
+            .$onUpdateFn(() => Date.now()),
+        name: text('name').notNull().default('New Chat'),
+        scroll_offset: integer('scroll_offset', { mode: 'number' }).notNull().default(0),
+    },
+    (table) => [index('chats_character_modified_idx').on(table.character_id, table.last_modified)]
+)
 
-export const chatEntries = sqliteTable('chat_entries', {
-    id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
-    chat_id: integer('chat_id', { mode: 'number' })
-        .notNull()
-        .references(() => chats.id, { onDelete: 'cascade' }),
-    is_user: integer('is_user', { mode: 'boolean' }).notNull(),
-    name: text('name').notNull(),
-    order: integer('order').notNull(),
-    swipe_id: integer('swipe_id', { mode: 'number' }).default(0).notNull(),
-})
+export const chatEntries = sqliteTable(
+    'chat_entries',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+        chat_id: integer('chat_id', { mode: 'number' })
+            .notNull()
+            .references(() => chats.id, { onDelete: 'cascade' }),
+        is_user: integer('is_user', { mode: 'boolean' }).notNull(),
+        name: text('name').notNull(),
+        order: integer('order').notNull(),
+        swipe_id: integer('swipe_id', { mode: 'number' }).default(0).notNull(),
+    },
+    (table) => [index('chat_entries_chat_order_idx').on(table.chat_id, table.order)]
+)
 
-export const chatSwipes = sqliteTable('chat_swipes', {
-    id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
-    entry_id: integer('entry_id', { mode: 'number' })
-        .notNull()
-        .references(() => chatEntries.id, { onDelete: 'cascade' }),
-    swipe: text('swipe').notNull().default(''),
+export const chatSwipes = sqliteTable(
+    'chat_swipes',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+        entry_id: integer('entry_id', { mode: 'number' })
+            .notNull()
+            .references(() => chatEntries.id, { onDelete: 'cascade' }),
+        swipe: text('swipe').notNull().default(''),
 
-    send_date: integer('send_date', { mode: 'timestamp' })
-        .notNull()
-        .$defaultFn(() => new Date()),
+        send_date: integer('send_date', { mode: 'timestamp' })
+            .notNull()
+            .$defaultFn(() => new Date()),
 
-    gen_started: integer('gen_started', { mode: 'timestamp' })
-        .notNull()
-        .$defaultFn(() => new Date()),
+        gen_started: integer('gen_started', { mode: 'timestamp' })
+            .notNull()
+            .$defaultFn(() => new Date()),
 
-    gen_finished: integer('gen_finished', { mode: 'timestamp' })
-        .notNull()
-        .$defaultFn(() => new Date()),
-    timings: text('timings', { mode: 'json' }).$type<CompletionTimings>(),
-})
+        gen_finished: integer('gen_finished', { mode: 'timestamp' })
+            .notNull()
+            .$defaultFn(() => new Date()),
+        timings: text('timings', { mode: 'json' }).$type<CompletionTimings>(),
+    },
+    (table) => [index('chat_swipes_entry_id_idx').on(table.entry_id)]
+)
 
 export const chatsRelations = relations(chats, ({ many, one }) => ({
     messages: many(chatEntries),
+    lorebooks: many(chatLorebooks),
     character: one(characters, {
         fields: [chats.character_id],
         references: [characters.id],
@@ -160,17 +193,21 @@ export const swipesRelations = relations(chatSwipes, ({ one }) => ({
     }),
 }))
 
-export const chatAttachments = sqliteTable('chat_attachment', {
-    id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
-    chat_entry_id: integer('chat_entry_id', { mode: 'number' })
-        .notNull()
-        .references(() => chatEntries.id, { onDelete: 'cascade' }),
-    uri: text('uri').notNull(),
-    type: text('type', { enum: ['audio', 'image', 'document'] }).notNull(),
-    mime_type: text('mime_type').notNull(),
-    name: text('name').notNull(),
-    size: integer('size').notNull().default(0),
-})
+export const chatAttachments = sqliteTable(
+    'chat_attachment',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+        chat_entry_id: integer('chat_entry_id', { mode: 'number' })
+            .notNull()
+            .references(() => chatEntries.id, { onDelete: 'cascade' }),
+        uri: text('uri').notNull(),
+        type: text('type', { enum: ['audio', 'image', 'document'] }).notNull(),
+        mime_type: text('mime_type').notNull(),
+        name: text('name').notNull(),
+        size: integer('size').notNull().default(0),
+    },
+    (table) => [index('chat_attachment_entry_id_idx').on(table.chat_entry_id)]
+)
 
 export const mediaAttachmentsRelations = relations(chatAttachments, ({ one }) => ({
     entry: one(chatEntries, {
@@ -183,6 +220,20 @@ export const mediaAttachmentsRelations = relations(chatAttachments, ({ one }) =>
 
 const defaultSystemPrompt =
     '{{system_prefix}}{{system_prompt}}\n{{character_desc}}\n{{personality}}\n{{scenario}}\n{{user_desc}}{{system_suffix}}'
+const defaultImpersonationPrompt =
+    "Write {{user}}'s next reply in a chat between {{char}} and {{user}}. Do not write for {{char}}. Use this outline if provided: {{user_prompt}}"
+const defaultGreetingGenerationPrompt = `Write a functional scene-starting greeting for {{char}} and {{user}}. Establish location, immediate situation, relationship context, characteristic behavior, forward pressure, and natural openings for {{user}}. Follow the required direction visibly. Use {{char}} and {{user}} macros, *action and narration*, and "spoken dialogue". Never write {{user}}'s dialogue, thoughts, feelings, decisions, consent, or actions. Output only the greeting text.
+
+Required direction:
+{{user_prompt}}`
+const defaultCharacterGenerationPrompt = `Create a complete Character Card V2 from this brief. Build a reusable behavioral engine with concrete voice, motives, habits, reactions, limitations, and scene-driving behavior. Use the literal primary name only in name; use {{char}} and {{user}} elsewhere. Preserve user agency, avoid filler and duplicated fields, make first_mes an interactive scene starter, and leave system fields blank unless useful. Return only valid Character Card V2 JSON.
+
+User brief:
+{{user_prompt}}`
+const defaultCharacterRevisionPrompt = `Revise the attached card while preserving unrelated strong material. Apply changes consistently, remove contradictions, preserve user agency, use {{char}} and {{user}} macros, and return only valid JSON containing an updates object with changed fields.
+
+Revision instruction:
+{{user_prompt}}`
 
 export const instructs = sqliteTable('instructs', {
     id: integer('id', { mode: 'number' }).primaryKey(),
@@ -227,6 +278,28 @@ export const instructs = sqliteTable('instructs', {
 
     // additions 21/7/2025 v7
     system_prompt_format: text('system_prompt_format').notNull().default(defaultSystemPrompt),
+
+    // fork additions
+    impersonation_prompt: text('impersonation_prompt')
+        .notNull()
+        .default(defaultImpersonationPrompt),
+    greeting_generation_prompt: text('greeting_generation_prompt')
+        .notNull()
+        .default(defaultGreetingGenerationPrompt),
+    character_generation_prompt: text('character_generation_prompt')
+        .notNull()
+        .default(defaultCharacterGenerationPrompt),
+    character_revision_prompt: text('character_revision_prompt')
+        .notNull()
+        .default(defaultCharacterRevisionPrompt),
+
+    // SillyTavern OpenAI prompt-manager preset support
+    format_mode: text('format_mode').notNull().default('legacy'),
+    sillytavern_settings_json: text('sillytavern_settings_json').notNull().default('{}'),
+    sillytavern_prompts_json: text('sillytavern_prompts_json').notNull().default('[]'),
+    sillytavern_prompt_order_json: text('sillytavern_prompt_order_json').notNull().default('[]'),
+    sillytavern_active_order_id: text('sillytavern_active_order_id').notNull().default(''),
+    paired_sampler_name: text('paired_sampler_name').notNull().default(''),
 })
 
 // LOREBOOKS
@@ -240,39 +313,67 @@ export const lorebooks = sqliteTable('lorebooks', {
     recursiveScanning: integer('recursive_scanning', { mode: 'boolean' }).default(false),
 })
 
-export const lorebookEntries = sqliteTable('lorebook_entries', {
-    id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
-    lorebook_id: integer('lorebook_id', { mode: 'number' })
-        .notNull()
-        .references(() => lorebooks.id, { onDelete: 'cascade' }),
-    keys: text('keys').notNull(),
-    content: text('content').notNull(),
-    enable: integer('enable', { mode: 'boolean' }).default(true),
-    insertion_order: integer('insertion_order').default(100),
-    case_sensitive: integer('case_sensitive', { mode: 'boolean' }).default(true),
+export const lorebookEntries = sqliteTable(
+    'lorebook_entries',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+        lorebook_id: integer('lorebook_id', { mode: 'number' })
+            .notNull()
+            .references(() => lorebooks.id, { onDelete: 'cascade' }),
+        keys: text('keys').notNull(),
+        secondary_keys: text('secondary_keys').notNull().default('[]'),
+        content: text('content').notNull(),
+        enable: integer('enable', { mode: 'boolean' }).default(true),
+        constant: integer('constant', { mode: 'boolean' }).default(false),
+        selective: integer('selective', { mode: 'boolean' }).default(false),
+        selective_logic: integer('selective_logic').default(0),
+        insertion_order: integer('insertion_order').default(100),
+        position: integer('position').notNull().default(0),
+        case_sensitive: integer('case_sensitive', { mode: 'boolean' }).default(true),
+        match_whole_words: integer('match_whole_words', { mode: 'boolean' }),
 
-    name: text('name').notNull(),
-    priority: integer('priority').default(100),
-})
+        name: text('name').notNull(),
+        priority: integer('priority').default(100),
+    },
+    (table) => [index('lorebook_entries_lorebook_id_idx').on(table.lorebook_id)]
+)
 
 export const characterLorebooks = sqliteTable(
     'character_lorebooks',
     {
-        character_id: integer('character_id', { mode: 'number' }).references(() => characters.id, {
-            onDelete: 'cascade',
-        }),
-        lorebook_id: integer('lorebook_id', { mode: 'number' }).references(() => lorebooks.id, {
-            onDelete: 'cascade',
-        }),
+        character_id: integer('character_id', { mode: 'number' })
+            .notNull()
+            .references(() => characters.id, { onDelete: 'cascade' }),
+        lorebook_id: integer('lorebook_id', { mode: 'number' })
+            .notNull()
+            .references(() => lorebooks.id, { onDelete: 'cascade' }),
     },
-    (table) => {
-        return { pk: primaryKey({ columns: [table.character_id, table.lorebook_id] }) }
-    }
+    (table) => [
+        primaryKey({ columns: [table.character_id, table.lorebook_id] }),
+        index('character_lorebooks_lorebook_id_idx').on(table.lorebook_id),
+    ]
+)
+
+export const chatLorebooks = sqliteTable(
+    'chat_lorebooks',
+    {
+        chat_id: integer('chat_id', { mode: 'number' })
+            .notNull()
+            .references(() => chats.id, { onDelete: 'cascade' }),
+        lorebook_id: integer('lorebook_id', { mode: 'number' })
+            .notNull()
+            .references(() => lorebooks.id, { onDelete: 'cascade' }),
+    },
+    (table) => [
+        primaryKey({ columns: [table.chat_id, table.lorebook_id] }),
+        index('chat_lorebooks_lorebook_id_idx').on(table.lorebook_id),
+    ]
 )
 
 export const lorebooksRelations = relations(lorebooks, ({ many }) => ({
     entries: many(lorebookEntries),
     lorebooks: many(characterLorebooks),
+    chatLorebooks: many(chatLorebooks),
 }))
 
 export const lorebookEntriesRelations = relations(lorebookEntries, ({ one }) => ({
@@ -289,6 +390,17 @@ export const characterLorebooksRelations = relations(characterLorebooks, ({ one 
     }),
     lorebook: one(lorebooks, {
         fields: [characterLorebooks.lorebook_id],
+        references: [lorebooks.id],
+    }),
+}))
+
+export const chatLorebooksRelations = relations(chatLorebooks, ({ one }) => ({
+    chat: one(chats, {
+        fields: [chatLorebooks.chat_id],
+        references: [chats.id],
+    }),
+    lorebook: one(lorebooks, {
+        fields: [chatLorebooks.lorebook_id],
         references: [lorebooks.id],
     }),
 }))
@@ -333,11 +445,10 @@ export const model_mmproj_links = sqliteTable(
             .notNull()
             .references(() => model_data.id, { onDelete: 'cascade' }),
     },
-    (table) => {
-        return {
-            pk: primaryKey({ columns: [table.model_id, table.mmproj_id] }),
-        }
-    }
+    (table) => [
+        primaryKey({ columns: [table.model_id, table.mmproj_id] }),
+        index('model_mmproj_links_mmproj_id_idx').on(table.mmproj_id),
+    ]
 )
 
 export const modelDataRelations = relations(model_data, ({ one }) => ({

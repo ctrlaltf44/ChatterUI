@@ -2,10 +2,11 @@
     "extends": "expo/tsconfig.base",
     "compilerOptions": {
         "strict": true,
+        "allowUmdGlobalAccess": true,
         "baseUrl": ".",
         "paths": {
-            "@components/*": ["app/components/*"],
-            "@screens/*": ["app/screens/*"],
+            "@components/*": ["src/components/*"],
+            "@screens/*": ["src/screens/*"],
             "@lib/*": ["lib/*"],
             "@assets/*": ["assets/*"],
             "@public/*": ["public/*"],

@@ -1,18 +1,139 @@
 import { setStringAsync } from 'expo-clipboard'
-import { useCallback, useMemo } from 'react'
-import { Platform, StyleSheet, Text, View } from 'react-native'
+import { Image } from 'expo-image'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+    Alert,
+    Linking,
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    useWindowDimensions,
+    View,
+} from 'react-native'
 import { MarkdownIt } from 'react-native-markdown-display'
 import MathJax from 'react-native-mathjax-svg'
 
 import ThemedButton from '@components/buttons/ThemedButton'
 import Accordion from '@components/views/Accordion'
 import { ChatStyle } from '@lib/state/ChatStyle'
+import { useMediaViewerStore } from '@lib/state/components/MediaViewer'
+import { Instructs } from '@lib/state/Instructs'
 import { Logger } from '@lib/state/Logger'
 import { Theme } from '@lib/theme/ThemeManager'
+import { normalizeChatterUIThinkingFormats } from '@lib/utils/SillyTavernPreset'
 
 import latexPlugin from './MarkdownLatexPlugin'
 import doubleQuotePlugin from './MarkdownQuotePlugin'
 import thinkPlugin from './MarkdownThinkPlugin'
+import { buildThinkTags } from './ThinkTags'
+
+const safeExternalURL = (value: unknown) => {
+    if (typeof value !== 'string' || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value)) {
+        return undefined
+    }
+    try {
+        const url = new URL(value)
+        if (!['https:', 'http:', 'mailto:'].includes(url.protocol.toLowerCase())) return undefined
+        if (
+            (url.protocol === 'https:' || url.protocol === 'http:') &&
+            (url.username || url.password)
+        ) {
+            return undefined
+        }
+        return url.toString()
+    } catch {
+        return undefined
+    }
+}
+
+const safeImageSource = (value: unknown) => {
+    if (typeof value !== 'string') return undefined
+    if (
+        value.length <= 12 * 1024 * 1024 &&
+        /^data:image\/(?:png|gif|jpe?g|webp);base64,/i.test(value)
+    )
+        return value
+    const url = safeExternalURL(value)
+    return url?.startsWith('https://') || url?.startsWith('http://') ? url : undefined
+}
+
+const MarkdownImage = ({ node, styles }: { node: any; styles: any }) => {
+    const { width: windowWidth } = useWindowDimensions()
+    const showMedia = useMediaViewerStore((state) => state.show)
+    const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
+    const [failed, setFailed] = useState(false)
+    const src = safeImageSource(node.attributes?.src)
+    const alt = node.attributes?.alt
+
+    useEffect(() => {
+        setFailed(false)
+        setDimensions({ width: 0, height: 0 })
+    }, [src])
+
+    if (!src || failed) {
+        return (
+            <Text key={node.key} style={styles.text} accessibilityLabel={alt}>
+                {alt ? `[Image: ${alt}]` : '[Image unavailable]'}
+            </Text>
+        )
+    }
+
+    const maxWidth = Math.max(120, windowWidth - 100)
+    const imageWidth = dimensions.width ? Math.min(maxWidth, dimensions.width) : maxWidth
+    const aspectRatio =
+        dimensions.width > 0 && dimensions.height > 0
+            ? dimensions.width / dimensions.height
+            : 16 / 9
+
+    return (
+        <Pressable
+            key={node.key}
+            accessibilityHint="Opens the image full screen"
+            accessibilityLabel={alt ? `View ${alt}` : 'View image'}
+            accessibilityRole="imagebutton"
+            onPress={(event) => {
+                event.stopPropagation()
+                showMedia(src, alt)
+            }}
+            style={{ width: imageWidth, aspectRatio: aspectRatio }}>
+            <Image
+                source={{ uri: src }}
+                style={[styles.image, { width: '100%', height: '100%' }]}
+                contentFit="contain"
+                onLoad={(event) =>
+                    setDimensions({
+                        width: event.source.width,
+                        height: event.source.height,
+                    })
+                }
+                onError={() => setFailed(true)}
+            />
+        </Pressable>
+    )
+}
+
+const confirmExternalURL = (href: string) => {
+    let destination = href
+    try {
+        const url = new URL(href)
+        destination = url.protocol === 'mailto:' ? href : `${url.protocol}//${url.host}`
+    } catch {}
+    Alert.alert(
+        'Open external link?',
+        `This link leaves ChatterUI and may share information with:\n\n${destination}`,
+        [
+            { text: 'Cancel', style: 'cancel' },
+            {
+                text: 'Open Link',
+                onPress: () =>
+                    void Linking.openURL(href).catch(() =>
+                        Logger.errorToast('Could not open link')
+                    ),
+            },
+        ]
+    )
+}
 
 export namespace MarkdownStyle {
     export const Rules = MarkdownIt({ typographer: true })
@@ -21,6 +142,32 @@ export namespace MarkdownStyle {
         .use(latexPlugin)
 
     export const RenderRules = {
+        image: (node: any, children: any, parent: any, styles: any) => (
+            <MarkdownImage key={node.key} node={node} styles={styles} />
+        ),
+        link: (node: any, children: any, parent: any, styles: any) => {
+            const href = safeExternalURL(node.attributes?.href)
+            return (
+                <Text
+                    key={node.key}
+                    style={href ? styles.link : styles.text}
+                    onPress={href ? () => confirmExternalURL(href) : undefined}>
+                    {children}
+                </Text>
+            )
+        },
+        blocklink: (node: any, children: any, parent: any, styles: any) => {
+            const href = safeExternalURL(node.attributes?.href)
+            return (
+                <View key={node.key} style={styles.blocklink}>
+                    <Text
+                        style={href ? styles.link : styles.text}
+                        onPress={href ? () => confirmExternalURL(href) : undefined}>
+                        {children}
+                    </Text>
+                </View>
+            )
+        },
         fence: (node: any, children: any, parent: any, styles: any, inheritedStyles = {}) => {
             let { content, sourceInfo } = node
             if (
@@ -67,6 +214,7 @@ export namespace MarkdownStyle {
             return (
                 <Accordion
                     key={node.key}
+                    persistKey={`think:${node.map?.[0] ?? node.key}`}
                     label={node.sourceInfo ? 'Thought Process' : 'Thinking...'}
                     style={{
                         flex: 1,
@@ -103,14 +251,28 @@ export namespace MarkdownStyle {
 
     export const useCustomFormatting = () => {
         const mdStyle = useMarkdownStyle()
+        const thinkingSettingsJSON = Instructs.useInstruct(
+            (state) => state.data?.sillytavern_settings_json
+        )
+        const thinkingFormats = useMemo(() => {
+            if (!thinkingSettingsJSON) return []
+            try {
+                return normalizeChatterUIThinkingFormats(JSON.parse(thinkingSettingsJSON))
+            } catch {
+                return []
+            }
+        }, [thinkingSettingsJSON])
 
         const { markdown, rules, style } = useMemo(
             () => ({
-                markdown: Rules,
+                markdown: MarkdownIt({ typographer: true })
+                    .use(thinkPlugin, { tags: buildThinkTags(thinkingFormats) })
+                    .use(doubleQuotePlugin)
+                    .use(latexPlugin),
                 rules: RenderRules,
                 style: mdStyle,
             }),
-            [mdStyle]
+            [mdStyle, thinkingFormats]
         )
         return { markdown, rules, style }
     }
@@ -351,7 +513,8 @@ export namespace MarkdownStyle {
 
                     // Images
                     image: {
-                        flex: 1,
+                        minWidth: 30,
+                        minHeight: 30,
                     },
 
                     // Text Output
