@@ -51,6 +51,9 @@ export const ChatImportSchema = z.object({
     create_date: z.coerce.date(),
     user_id: z.number().nullable(),
     scroll_offset: z.number(),
+    // Absent in exports from before summaries existed.
+    use_summaries: z.boolean().default(true),
+    summary_notice_dismissed: z.boolean().default(false),
     messages: z.array(MessageSchema),
 })
 
