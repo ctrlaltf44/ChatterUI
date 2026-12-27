@@ -1,5 +1,4 @@
 import { localDownload } from '@vali98/react-native-fs'
-import { reloadAppAsync } from 'expo'
 import { getDocumentAsync } from 'expo-document-picker'
 import { File, Paths } from 'expo-file-system'
 import { openDatabaseAsync } from 'expo-sqlite'
@@ -11,6 +10,7 @@ import SectionTitle from '@components/text/SectionTitle'
 import Alert from '@components/views/Alert'
 import { sqliteDB } from '@db'
 import { checkDatabaseCompatibility } from '@lib/backup/compatibility'
+import { finishRestore } from '@lib/backup/finishRestore'
 import { Logger } from '@lib/state/Logger'
 import { Theme } from '@lib/theme/ThemeManager'
 import { assertLocalImportFile, copyFile, deleteFile } from '@lib/utils/File'
@@ -87,7 +87,7 @@ const importDB = async (uri: string, name: string) => {
             if (!(await copyFile({ from: stagedPath, to: dbPath }))) {
                 throw new Error('Could not install restored database')
             }
-            await reloadAppAsync()
+            finishRestore()
         } catch (error) {
             let preserved = !liveClosed
             if (liveClosed && rollbackReady) {
@@ -100,13 +100,12 @@ const importDB = async (uri: string, name: string) => {
                     : 'Database import failed and rollback failed; restart the app before continuing'
             )
             Logger.error('Database restore failed: ' + error)
-            if (liveClosed) {
-                try {
-                    await reloadAppAsync()
-                } catch (reloadError) {
-                    Logger.error('Failed to restart after database restore: ' + reloadError)
-                }
-            }
+            if (liveClosed)
+                finishRestore(
+                    preserved
+                        ? 'Database import failed.'
+                        : 'Database import failed and rollback failed.'
+                )
         } finally {
             await deleteFile(stagedPath)
             // Keep rollback until successful restart is requested; it is cheap recovery insurance.

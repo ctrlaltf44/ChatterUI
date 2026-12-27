@@ -1,5 +1,4 @@
 import { localDownload } from '@vali98/react-native-fs'
-import { reloadAppAsync } from 'expo'
 import { randomUUID } from 'expo-crypto'
 import { Directory, File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
@@ -15,6 +14,7 @@ import { AppDirectory } from '@lib/utils/File'
 import appConfig from 'app.config'
 
 import { checkDatabaseCompatibility } from './compatibility'
+import { finishRestore } from './finishRestore'
 import {
     splitPreferences,
     connectionCredentialIds,
@@ -274,7 +274,7 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
             for (const [id, key] of Object.entries(credentials))
                 await SecureStore.setItemAsync(credentialStorageKey(id), key)
             rollback.delete()
-            await reloadAppAsync()
+            finishRestore()
         } catch (error) {
             for (const { live, aside } of movedMedia) {
                 if (live.exists) live.delete()
@@ -284,7 +284,9 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
                 const live = new File(livePath)
                 if (live.exists) live.delete()
                 rollback.copy(live)
-                await reloadAppAsync()
+                // The live database is closed; the app must restart even after a failure.
+                finishRestore(error instanceof Error ? error.message : String(error))
+                return
             }
             throw error
         } finally {
