@@ -4,6 +4,12 @@ ChatterUI is a native mobile frontend for chatting with characters and assistant
 
 > **Note:** This is a personal fork that split from upstream [Vali-98/ChatterUI](https://github.com/Vali-98/ChatterUI) in April 2026 (`839dab2`). It is not kept in sync and will likely stay behind upstream. The database schema, folder layout, lorebooks and macros differ, so upstream releases and backups are not interchangeable with this build. Selected upstream ideas may be ported by hand.
 
+## Releases
+
+Signed arm64 APKs are published to [ctrlaltf44/ChatterUI-releases](https://github.com/ctrlaltf44/ChatterUI-releases). Point [Obtainium](https://github.com/ImranR98/Obtainium) at that repo to get updates. Builds use the app ID `com.BB.chatterui`, so they install alongside official ChatterUI.
+
+To publish a build, run the **Release APK** workflow from the Actions tab.
+
 ## Features
 
 -   Connect to commercial, self-hosted, and generic remote APIs.
