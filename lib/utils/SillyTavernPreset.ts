@@ -360,8 +360,13 @@ export const mapSillyTavernPresetToSamplerConfig = (
     return data
 }
 
+const withoutRemovedSettings = (settings: Record<string, unknown>) => {
+    for (const key of removedSettings) delete settings[key]
+    return settings
+}
+
 export const parseSillyTavernJSONFields = (instruct: InstructType): SillyTavernOpenAIPreset => ({
-    settings: parseJSONObject(instruct.sillytavern_settings_json),
+    settings: withoutRemovedSettings(parseJSONObject(instruct.sillytavern_settings_json)),
     prompts: parseJSONArray(instruct.sillytavern_prompts_json) as SillyTavernPrompt[],
     prompt_order: parseJSONArray(
         instruct.sillytavern_prompt_order_json
@@ -379,17 +384,23 @@ export const normalizeChatterUIThinkingFormats = (
     })
 }
 
+// Settings ChatterUI used to support and no longer reads; dropped on load so they do
+// not linger in stored presets or exports.
+const removedSettings = new Set(['chatterui_model_override'])
+
 const extractSettings = (root: Record<string, unknown>, data: Record<string, unknown>) => {
     const settings: Record<string, unknown> = {}
 
     for (const [key, value] of Object.entries(root)) {
         if (key === 'prompts' || key === 'prompt_order' || key === 'data') continue
+        if (removedSettings.has(key)) continue
         settings[key] = value
     }
 
     if (data !== root) {
         for (const [key, value] of Object.entries(data)) {
             if (key === 'prompts' || key === 'prompt_order') continue
+            if (removedSettings.has(key)) continue
             settings[key] = value
         }
     }

@@ -7,7 +7,7 @@ import { useShallow } from 'zustand/react/shallow'
 
 import ThemedButton from '@components/buttons/ThemedButton'
 import DropdownSheet from '@components/input/DropdownSheet'
-import ThemedTextInput from '@components/input/ThemedTextInput'
+import SectionTitle from '@components/text/SectionTitle'
 import { InstructType } from '@lib/state/Instructs'
 import { SamplersManager } from '@lib/state/SamplerState'
 import { Theme } from '@lib/theme/ThemeManager'
@@ -340,12 +340,13 @@ const SillyTavernEditor = ({
                     <KeyboardAwareScrollView
                         showsVerticalScrollIndicator={false}
                         contentContainerStyle={{
-                            rowGap: spacing.l,
+                            rowGap: spacing.xl,
                             paddingHorizontal: spacing.xl,
-                            paddingBottom: spacing.xl,
+                            paddingBottom: spacing.xl3,
                         }}>
-                        <View style={{ rowGap: spacing.s }}>
-                            <Text style={{ color: color.text._300 }}>Paired sampler</Text>
+                        <View style={{ rowGap: spacing.m }}>
+                            <SectionTitle>Sampler</SectionTitle>
+                            <Text style={{ color: color.text._100 }}>Paired Sampler</Text>
                             <DropdownSheet
                                 selected={samplerOptions.find(
                                     (item) => item.name === (instruct.paired_sampler_name ?? '')
@@ -362,16 +363,6 @@ const SillyTavernEditor = ({
                                 preset is active
                             </Text>
                         </View>
-                        <ThemedTextInput
-                            label="Model Override"
-                            description="Sends this model name instead of the connection's model while this preset is active. Leave empty to use the connection model."
-                            value={
-                                typeof preset.settings.chatterui_model_override === 'string'
-                                    ? preset.settings.chatterui_model_override
-                                    : ''
-                            }
-                            onChangeText={(text) => updateSetting('chatterui_model_override', text)}
-                        />
                         <SillyTavernSettingsEditor
                             settings={preset.settings}
                             updateSetting={updateSetting}

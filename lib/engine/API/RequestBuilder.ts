@@ -30,10 +30,6 @@ export const buildRequest = async ({
 }: RequestBuilderParams) => {
     const samplerFields = getSamplerFields(apiConfig, apiValues, samplers)
     const fields = await buildFields(apiConfig, apiValues, samplerFields, stopSequence, prompt)
-    const modelOverride = getPresetModelOverride(instruct)
-    if (modelOverride && typeof fields.model.model === 'string') {
-        fields.model = { ...fields.model, model: modelOverride }
-    }
     let request
 
     switch (apiConfig.payload.type) {
@@ -53,7 +49,7 @@ export const buildRequest = async ({
             request = await claudeRequest(apiConfig, instruct, fields)
             break
         case 'custom':
-            request = await customRequest(apiConfig, apiValues, fields, samplers, modelOverride)
+            request = await customRequest(apiConfig, apiValues, fields, samplers)
             break
     }
 
@@ -297,11 +293,10 @@ const customRequest = async (
     config: APIConfiguration,
     values: APIValues,
     { stop, prompt }: Field,
-    sampler: SamplerConfigData,
-    modelOverride = ''
+    sampler: SamplerConfigData
 ) => {
     if (config.payload.type !== 'custom') return {}
-    const modelName = modelOverride || getModelName(config, values)
+    const modelName = getModelName(config, values)
 
     let responseBody = config.payload.customPayload
     const replaceJSONMacro = (macro: string, value: unknown) => {
@@ -379,18 +374,6 @@ const buildFields = async (
     const prompt = { [config.request.promptKey]: promptData }
 
     return { payloadFields, model, stop, prompt, length }
-}
-
-// SillyTavern preset setting: send this model name instead of the connection's model.
-const getPresetModelOverride = (instruct: InstructType) => {
-    if (instruct.format_mode !== 'sillytavern_openai') return ''
-    try {
-        const settings = JSON.parse(instruct.sillytavern_settings_json || '{}')
-        const value = settings?.chatterui_model_override
-        return typeof value === 'string' ? value.trim() : ''
-    } catch {
-        return ''
-    }
 }
 
 const getModelName = (config: APIConfiguration, values: APIValues) => {

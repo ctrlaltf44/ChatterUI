@@ -203,3 +203,82 @@ export const getPromptPreview = (prompt: SillyTavernPrompt) => {
     if (markerSource && prompt.marker) return markerSource
     return prompt.content?.trim() ?? ''
 }
+
+const choice = (key: string) => {
+    const field = presetChoiceFields.find((item) => item.key === key)
+    if (!field) throw new Error(`Unknown preset choice field: ${key}`)
+    return field
+}
+
+type SettingRow =
+    | { kind: 'toggle'; key: string; label: string; description?: string }
+    | { kind: 'choice'; field: (typeof presetChoiceFields)[number]; description?: string }
+    | { kind: 'text'; key: string; label: string; lines: number; description?: string }
+    | { kind: 'number'; key: string; label: string }
+
+// Settings ChatterUI reads, grouped by what they affect.
+export const presetSettingGroups: { title: string; rows: SettingRow[] }[] = [
+    {
+        title: 'Response',
+        rows: [
+            { kind: 'toggle', key: 'stream_openai', label: 'Streaming' },
+            { kind: 'choice', field: choice('reasoning_effort') },
+            {
+                kind: 'choice',
+                field: choice('chatterui_final_message'),
+                description: 'What the request ends with',
+            },
+            { kind: 'text', key: 'assistant_prefill', label: 'Assistant Prefill', lines: 3 },
+        ],
+    },
+    {
+        title: 'Message Handling',
+        rows: [
+            { kind: 'choice', field: choice('custom_prompt_post_processing') },
+            { kind: 'toggle', key: 'squash_system_messages', label: 'Squash System Messages' },
+            { kind: 'choice', field: choice('chatterui_space_replacement') },
+        ],
+    },
+    {
+        title: 'Impersonation',
+        rows: [
+            { kind: 'text', key: 'impersonation_prompt', label: 'Impersonation Prompt', lines: 4 },
+            {
+                kind: 'text',
+                key: 'assistant_impersonation',
+                label: 'Impersonation Prefill',
+                lines: 3,
+            },
+        ],
+    },
+    {
+        title: 'Formats',
+        rows: [
+            { kind: 'text', key: 'wi_format', label: 'World Info Format', lines: 3 },
+            { kind: 'text', key: 'scenario_format', label: 'Scenario Format', lines: 3 },
+            { kind: 'text', key: 'personality_format', label: 'Personality Format', lines: 3 },
+        ],
+    },
+]
+
+const usedKeys = new Set(
+    presetSettingGroups.flatMap((group) =>
+        group.rows.map((row) => (row.kind === 'choice' ? row.field.key : row.key))
+    )
+)
+
+// SillyTavern fields ChatterUI ignores. Kept editable so presets round-trip on export.
+export const unusedPresetRows: SettingRow[] = [
+    ...sillyTavernHelperPromptFields
+        .filter((field) => !usedKeys.has(field.key))
+        .map((field) => ({ kind: 'text' as const, ...field })),
+    ...sillyTavernBooleanFields
+        .filter((field) => !usedKeys.has(field.key))
+        .map((field) => ({ kind: 'toggle' as const, ...field })),
+    ...presetChoiceFields
+        .filter((field) => !usedKeys.has(field.key))
+        .map((field) => ({ kind: 'choice' as const, field: field })),
+    ...presetNumberFields.map((field) => ({ kind: 'number' as const, ...field })),
+]
+
+export type PresetSettingRow = SettingRow

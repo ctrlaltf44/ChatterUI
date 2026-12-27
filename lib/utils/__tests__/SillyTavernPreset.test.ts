@@ -18,6 +18,17 @@ const {
 } = require('../SillyTavernPreset') as typeof import('../SillyTavernPreset')
 
 describe('SillyTavernPreset', () => {
+    test('drops the removed model override setting', () => {
+        const preset = normalizeSillyTavernPreset({
+            chatterui_model_override: 'some-model',
+            temperature: 1,
+            prompts: [],
+            prompt_order: [],
+        })
+        expect(preset.settings.chatterui_model_override).toBeUndefined()
+        expect(preset.settings.temperature).toBe(1)
+    })
+
     test('parses a serialized OpenAI preset', () => {
         const preset = parseSillyTavernOpenAIPreset(
             JSON.stringify({
