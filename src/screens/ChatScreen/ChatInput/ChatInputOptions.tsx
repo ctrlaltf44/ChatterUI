@@ -97,6 +97,14 @@ const ChatOptions = () => {
                     label: 'Chat History',
                     icon: 'paper-clip',
                 },
+                {
+                    onPress: (close) => {
+                        close()
+                        router.push('/notes')
+                    },
+                    label: 'Author Notes',
+                    icon: 'form',
+                },
             ]}
             placement="top">
             <Ionicons name="caret-up" style={styles.optionsButton} size={24} />
