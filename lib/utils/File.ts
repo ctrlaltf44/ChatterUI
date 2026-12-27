@@ -31,6 +31,59 @@ export const assertLocalImportFile = (path: string, maxBytes = MAX_IMPORT_BYTES)
     return info
 }
 
+export const isPickerCacheCopy = (uri: string) =>
+    uri.startsWith(`${Paths.cache.uri}DocumentPicker/`)
+
+/** Deletes a document picker copy. Leaves files outside the picker cache alone. */
+export const deletePickerCopy = (uri: string) => {
+    try {
+        if (!isPickerCacheCopy(uri)) return
+        const file = new File(uri)
+        if (file.exists) file.delete()
+    } catch (error) {
+        Logger.warn('Could not delete picker copy: ' + error)
+    }
+}
+
+// Temp entries this app writes to the cache root. Nothing is mid-flight at launch.
+const staleCachePrefixes = ['DocumentPicker', 'backup-', 'restore-', 'character-import-']
+
+const ROLLBACK_KEEP_MS = 7 * 24 * 60 * 60 * 1000
+
+// A recent rollback database, or a restore folder holding media moved aside, may be the
+// only copy of the user's data if a restore died midway. Keep those.
+const mayHoldRecoveryData = (entry: Directory | File) => {
+    const rollback = entry.name.match(/^restore-rollback-(\d+)\.db$/)
+    if (rollback) return Date.now() - Number(rollback[1]) < ROLLBACK_KEEP_MS
+    return (
+        entry instanceof Directory &&
+        entry.name.startsWith('restore-') &&
+        entry.list().some((child) => child.name.startsWith('previous-'))
+    )
+}
+
+/** Clears picker copies and leftover backup/restore staging from earlier runs. */
+export const sweepStaleCache = () => {
+    try {
+        for (const entry of Paths.cache.list()) {
+            if (!staleCachePrefixes.some((prefix) => entry.name.startsWith(prefix))) continue
+            try {
+                if (mayHoldRecoveryData(entry)) {
+                    Logger.warn(
+                        `Keeping ${entry.name}: it may hold data from an interrupted restore`
+                    )
+                    continue
+                }
+                entry.delete()
+            } catch (error) {
+                Logger.warn(`Could not clear cache entry ${entry.name}: ${error}`)
+            }
+        }
+    } catch (error) {
+        Logger.warn('Cache sweep failed: ' + error)
+    }
+}
+
 /** Streams a response to disk while enforcing the limit even when Content-Length is absent/wrong. */
 export const writeResponseToFile = async (
     response: Response,

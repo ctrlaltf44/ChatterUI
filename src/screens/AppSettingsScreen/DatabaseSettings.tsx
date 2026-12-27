@@ -13,7 +13,7 @@ import { checkDatabaseCompatibility } from '@lib/backup/compatibility'
 import { finishRestore } from '@lib/backup/finishRestore'
 import { Logger } from '@lib/state/Logger'
 import { Theme } from '@lib/theme/ThemeManager'
-import { assertLocalImportFile, copyFile, deleteFile } from '@lib/utils/File'
+import { assertLocalImportFile, copyFile, deleteFile, deletePickerCopy } from '@lib/utils/File'
 import appConfig from 'app.config'
 
 const appVersion = appConfig.expo.version
@@ -108,6 +108,7 @@ const importDB = async (uri: string, name: string) => {
                 )
         } finally {
             await deleteFile(stagedPath)
+            deletePickerCopy(uri)
             // Keep rollback until successful restart is requested; it is cheap recovery insurance.
             if (!liveClosed) await deleteFile(rollbackPath)
         }

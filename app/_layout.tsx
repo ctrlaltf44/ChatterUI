@@ -15,6 +15,7 @@ import useLocalAuth from '@lib/hooks/LocalAuth'
 import { useAppStateNotificationObserver } from '@lib/notifications/Notifications'
 import { Theme } from '@lib/theme/ThemeManager'
 import { useDevBridge } from '@lib/utils/DevBridge'
+import { sweepStaleCache } from '@lib/utils/File'
 
 SplashScreen.preventAutoHideAsync()
 setOptions({
@@ -36,6 +37,10 @@ const Layout = () => {
         const hydrationSubscription =
             APIManager.useConnectionsStore.persist.onFinishHydration(hydrateCredentials)
         return hydrationSubscription
+    }, [])
+
+    useEffect(() => {
+        sweepStaleCache()
     }, [])
 
     useEffect(() => {

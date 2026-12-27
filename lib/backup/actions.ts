@@ -10,7 +10,7 @@ import { sqliteDB } from '@db'
 import { Storage } from '@lib/enums/Storage'
 import { useInference } from '@lib/state/Chat'
 import { mmkv, pendingRestoreFile } from '@lib/storage/MMKV'
-import { AppDirectory } from '@lib/utils/File'
+import { AppDirectory, isPickerCacheCopy } from '@lib/utils/File'
 import appConfig from 'app.config'
 
 import { checkDatabaseCompatibility } from './compatibility'
@@ -199,7 +199,9 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
         try {
             root.create({ intermediates: true })
             const archive = new File(root, 'backup.zip')
-            new File(uri).copy(archive)
+            // The picker's copy is a temp file; move it instead of leaving a duplicate behind.
+            if (isPickerCacheCopy(uri)) new File(uri).move(archive)
+            else new File(uri).copy(archive)
             const payload = new Directory(root, 'payload')
             payload.create()
             report('extracting')
