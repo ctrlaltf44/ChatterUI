@@ -8,7 +8,7 @@ jest.mock('@lib/storage/MMKV', () => ({
 import { applySummaries, isSummaryStale, selectNextRange, sourceKey } from '../Summaries'
 
 const msg = (id: number, isUser: boolean, swipeId = id * 10) =>
-    ({ id, is_user: isUser, swipe_id: 0, swipes: [{ id: swipeId, swipe: `m${id}` }] }) as never
+    ({ id: id, is_user: isUser, swipe_id: 0, swipes: [{ id: swipeId, swipe: `m${id}` }] }) as never
 
 // user/assistant alternating, ids 1..8
 const chat = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => msg(id, id % 2 === 1))
