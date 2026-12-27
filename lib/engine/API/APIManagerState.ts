@@ -296,7 +296,10 @@ export namespace APIManager {
                 merge: (persisted: any, current) => {
                     const merged = { ...current, ...(persisted ?? {}) }
                     const values: APIManagerValue[] = merged.values ?? []
-                    if (merged.activeIndex >= values.length || !values[merged.activeIndex]?.active) {
+                    if (
+                        merged.activeIndex >= values.length ||
+                        !values[merged.activeIndex]?.active
+                    ) {
                         merged.activeIndex = values.findIndex((item) => item.active)
                     }
                     return merged
