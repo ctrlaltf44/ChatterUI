@@ -1,7 +1,12 @@
 import { AppSettings, Global } from '@lib/constants/GlobalValues'
 import { Storage } from '@lib/enums/Storage'
 
-import { connectionCredentialIds, readPreferences, writePreferences } from '../preferences'
+import {
+    applyPreferenceRestore,
+    connectionCredentialIds,
+    planPreferenceRestore,
+    readPreferences,
+} from '../preferences'
 
 const memoryStorage = (initial: Record<string, string | boolean | number>) => {
     const data = new Map(Object.entries(initial))
@@ -37,10 +42,13 @@ describe('backup preferences', () => {
         expect(snapshot[Storage.Logs]).toBeUndefined()
 
         const target = memoryStorage({ leftover: 'x' })
-        writePreferences(target, JSON.parse(JSON.stringify(snapshot)), {
-            replaceSettings: true,
-            connections: true,
-        })
+        applyPreferenceRestore(
+            target,
+            planPreferenceRestore(JSON.parse(JSON.stringify(snapshot)), {
+                replaceSettings: true,
+                connections: true,
+            })
+        )
         expect(Object.fromEntries(target.data)).toEqual({
             [AppSettings.DarkMode]: false,
             [Global.CPUThreads]: 6,
@@ -53,7 +61,10 @@ describe('backup preferences', () => {
             memoryStorage({ [AppSettings.DarkMode]: true, [Storage.API]: '{"new":1}' })
         )
         const target = memoryStorage({ [Storage.API]: '{"mine":1}', other: 'x' })
-        writePreferences(target, snapshot, { replaceSettings: true, connections: false })
+        applyPreferenceRestore(
+            target,
+            planPreferenceRestore(snapshot, { replaceSettings: true, connections: false })
+        )
         expect(Object.fromEntries(target.data)).toEqual({
             [AppSettings.DarkMode]: true,
             [Storage.API]: '{"mine":1}',

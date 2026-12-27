@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { sqliteDB } from '@db'
 import { Storage } from '@lib/enums/Storage'
 import { useInference } from '@lib/state/Chat'
-import { mmkv } from '@lib/storage/MMKV'
+import { mmkv, pendingRestoreFile } from '@lib/storage/MMKV'
 import { AppDirectory } from '@lib/utils/File'
 import appConfig from 'app.config'
 
@@ -21,7 +21,7 @@ import {
     credentialStorageKey,
     preferencesSchema,
     readPreferences,
-    writePreferences,
+    planPreferenceRestore,
 } from './preferences'
 
 export type BackupOptions = {
@@ -32,20 +32,36 @@ export type BackupOptions = {
     apiKeys: boolean
 }
 
-const manifestSchema = z.object({
-    format: z.literal('chatterui-bb-backup'),
-    version: z.literal(1),
-    appVersion: z.string(),
-    createdAt: z.string(),
-    // Absent sections are left untouched on restore.
-    sections: z.object({
-        settings: z.boolean(),
-        images: z.boolean(),
-        attachments: z.boolean(),
-        connections: z.boolean(),
-        apiKeys: z.boolean(),
-    }),
+const sectionsSchema = z.object({
+    settings: z.boolean(),
+    images: z.boolean(),
+    attachments: z.boolean(),
+    connections: z.boolean(),
+    apiKeys: z.boolean(),
 })
+
+// Backups made before export options carried everything plus an includesApiKeys flag.
+const manifestSchema = z
+    .object({
+        format: z.literal('chatterui-bb-backup'),
+        version: z.literal(1),
+        appVersion: z.string(),
+        createdAt: z.string(),
+        sections: sectionsSchema.optional(),
+        includesApiKeys: z.boolean().optional(),
+    })
+    .transform(({ sections, includesApiKeys, ...rest }) => ({
+        ...rest,
+        // Absent sections are left untouched on restore.
+        sections: sections ?? {
+            settings: true,
+            images: true,
+            attachments: true,
+            connections: true,
+            apiKeys: includesApiKeys ?? false,
+        },
+    }))
+
 const credentialsSchema = z.record(z.string())
 
 // Models are never backed up. Character pictures and backgrounds share the images option.
@@ -157,9 +173,16 @@ export const exportBackup = (options: BackupOptions, report: (stage: BackupStage
         }
     })
 
-const readJson = <T>(file: File, schema: z.ZodType<T>, label: string): T => {
+const readJson = <T>(file: File, schema: z.ZodType<T, z.ZodTypeDef, unknown>, label: string): T => {
     if (!file.exists) throw new Error(`Backup is missing ${label}`)
-    return schema.parse(JSON.parse(file.textSync()))
+    const parsed = schema.safeParse(JSON.parse(file.textSync()))
+    if (!parsed.success) {
+        const issue = parsed.error.issues[0]
+        throw new Error(
+            `Backup ${label} is not in a format this version understands (${issue?.path.join('.') || 'root'}: ${issue?.message})`
+        )
+    }
+    return parsed.data
 }
 
 /**
@@ -208,6 +231,13 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
                     throw new Error('Backup database failed its integrity check')
                 const compatibility = await checkDatabaseCompatibility(staged)
                 if (!compatibility.ok) throw new Error(compatibility.reason)
+                // Attachment rows store absolute URIs, which include the source app's
+                // package. Point them at this install's attachments folder.
+                await staged.runAsync(
+                    `UPDATE chat_attachment SET uri = ? || substr(uri, instr(uri, '/files/attachments/') + length('/files/attachments/'))
+                     WHERE instr(uri, '/files/attachments/') > 0`,
+                    AppDirectory.Attachments
+                )
             } finally {
                 await staged.closeAsync()
             }
@@ -226,12 +256,21 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
                     live.move(aside)
                     movedMedia.push({ live: new Directory(target), aside: aside })
                 }
-                await copyInto(new Directory(payload, name), new Directory(target))
+                // Move the extracted folder into place whole. Copying into an existing
+                // directory nests it one level deeper (cp -r semantics).
+                const extracted = new Directory(payload, name)
+                if (extracted.exists) extracted.move(new Directory(target))
+                else new Directory(target).create({ intermediates: true, idempotent: true })
             }
-            writePreferences(mmkv, preferences, {
-                replaceSettings: sections.settings,
-                connections: sections.connections,
-            })
+            // Applied at next launch, before stores load (see lib/storage/MMKV.ts).
+            pendingRestoreFile().write(
+                JSON.stringify(
+                    planPreferenceRestore(preferences, {
+                        replaceSettings: sections.settings,
+                        connections: sections.connections,
+                    })
+                )
+            )
             for (const [id, key] of Object.entries(credentials))
                 await SecureStore.setItemAsync(credentialStorageKey(id), key)
             rollback.delete()

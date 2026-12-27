@@ -62,24 +62,38 @@ export const splitPreferences = (values: Preferences) => {
 }
 
 /**
- * Writes only the sections present in the backup. `replaceSettings` clears every other
- * key first; the connection list is left alone unless the backup carries it.
+ * Plans the settings write for a restore. Settings replace every other key; the
+ * connection list is kept unless the backup carries it.
  */
-export const writePreferences = (
-    storage: PreferenceStorage,
+export const planPreferenceRestore = (
     values: Preferences,
     { replaceSettings, connections }: { replaceSettings: boolean; connections: boolean }
 ) => {
-    const keepConnections = storage.getString(Storage.API)
-    if (replaceSettings) {
-        storage.clearAll()
-        if (!connections && keepConnections !== undefined) storage.set(Storage.API, keepConnections)
-    }
+    const write: Record<string, string | boolean | number> = {}
     for (const [key, entry] of Object.entries(values)) {
-        if (key === Storage.API && !connections) continue
-        if (key !== Storage.API && !replaceSettings) continue
-        storage.set(key, entry.value)
+        if (key === Storage.API ? !connections : !replaceSettings) continue
+        write[key] = entry.value
     }
+    return {
+        values: write,
+        clear: replaceSettings,
+        keep: replaceSettings && !connections ? [Storage.API] : [],
+    }
+}
+
+/** Applies a plan directly. The app applies it at startup via pendingRestoreFile. */
+export const applyPreferenceRestore = (
+    storage: PreferenceStorage,
+    plan: ReturnType<typeof planPreferenceRestore>
+) => {
+    const kept = Object.fromEntries(
+        plan.keep.flatMap((key) => {
+            const value = storage.getString(key)
+            return value === undefined ? [] : [[key, value]]
+        })
+    )
+    if (plan.clear) storage.clearAll()
+    for (const [key, value] of Object.entries({ ...plan.values, ...kept })) storage.set(key, value)
 }
 
 // API keys never live in MMKV (they are in SecureStore), so the snapshot is key-free by default.
