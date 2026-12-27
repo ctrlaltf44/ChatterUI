@@ -8,7 +8,7 @@ import { defaultSystemPromptFormat, InstructTokenCache, InstructType } from '@li
 import { Logger } from '@lib/state/Logger'
 import { Lorebooks } from '@lib/state/Lorebooks'
 import { replaceMacros } from '@lib/state/Macros'
-import { applySummaries, Summaries } from '@lib/state/Summaries'
+import { applySummaries, recordContextUsage, Summaries } from '@lib/state/Summaries'
 import { mmkv } from '@lib/storage/MMKV'
 import { readBase64Async } from '@lib/utils/File'
 import { Macro } from '@lib/utils/Macros'
@@ -327,6 +327,7 @@ export const buildChatCompletionContext = async ({
     )
     const output = [...payload, ...history]
     const finalLength = await countMessageTokens(output, tokenizer, completionFeats.contentName)
+    if (!standaloneTask) recordContextUsage(chatId, finalLength, maxLength)
     Logger.info(`Approximate Context Size: ${finalLength} tokens`)
     Logger.info(`${(performance.now() - delta).toFixed(2)}ms taken to build context`)
     if (mmkv.getBoolean(AppSettings.PrintContext)) Logger.info(JSON.stringify(output))
@@ -511,6 +512,7 @@ export const buildTextCompletionContext = async ({
     payload = restoreRoleplayMacros(payload)
 
     const finalLength = await tokenizer(payload)
+    if (!standaloneTask) recordContextUsage(chatId, finalLength, maxLength)
     Logger.info(`Approximate Context Size: ${finalLength} tokens`)
     Logger.info(`${(performance.now() - delta).toFixed(2)}ms taken to build context`)
 

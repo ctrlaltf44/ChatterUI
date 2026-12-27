@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router'
 import React, { ReactNode, useCallback, useEffect, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useShallow } from 'zustand/react/shallow'
@@ -27,6 +28,7 @@ const noLorebooks: LorebookListItem[] = []
 const ChatEditPopup: React.FC<ChatEditPopupProps> = ({ item, children, onPress }) => {
     const [showRename, setShowRename] = useState<boolean>(false)
     const [showLorebooks, setShowLorebooks] = useState<boolean>(false)
+    const router = useRouter()
 
     const { charName, charId } = Characters.useCharacterStore(
         useShallow((state) => ({
@@ -113,6 +115,12 @@ const ChatEditPopup: React.FC<ChatEditPopupProps> = ({ item, children, onPress }
         close()
     }
 
+    const handleOpenSummaries = async (close: () => void) => {
+        close()
+        if (chatId !== item.id) await loadChat(item.id)
+        router.push('/summaries')
+    }
+
     const handleLinkUser = async (close: () => void) => {
         if (userId === item.user_id) {
             Logger.warnToast('This User Is Already Set')
@@ -162,6 +170,11 @@ const ChatEditPopup: React.FC<ChatEditPopupProps> = ({ item, children, onPress }
                         icon: 'delete',
                         variant: 'warning',
                         onPress: handleDeleteChat,
+                    },
+                    {
+                        label: 'Summaries',
+                        icon: 'file-text',
+                        onPress: handleOpenSummaries,
                     },
                     {
                         label: 'More',

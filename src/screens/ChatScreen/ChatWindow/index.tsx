@@ -22,6 +22,7 @@ import { useInputHeightStore } from '../ChatInput'
 import ChatFooter from './ChatFooter'
 import ChatHeaderGradient from './ChatHeaderGradient'
 import ChatItem from './ChatItem'
+import SummaryNotice from './SummaryNotice'
 
 type ListItem = {
     index: number
@@ -336,6 +337,7 @@ const ChatWindow = () => {
                       : '',
             }}>
             {selectionActive && <ChatSelectionToolbar />}
+            {!selectionActive && chat?.id !== undefined && <SummaryNotice chatId={chat.id} />}
             <View ref={listViewportRef} onLayout={measureListViewport} style={{ flex: 1 }}>
                 <FlatList
                     CellRendererComponent={(props: any) => (

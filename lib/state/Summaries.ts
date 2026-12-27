@@ -95,6 +95,20 @@ export const applySummaries = (messages: ChatEntry[], summaries: ChatSummary[]) 
     }
 }
 
+// Last prompt size per chat, so the chat screen can show the reminder.
+export const useContextUsage = create<{
+    usage: Record<number, { used: number; capacity: number }>
+    record: (chatId: number, used: number, capacity: number) => void
+}>()((set) => ({
+    usage: {},
+    record: (chatId, used, capacity) =>
+        set((state) => ({ usage: { ...state.usage, [chatId]: { used, capacity } } })),
+}))
+
+export const recordContextUsage = (chatId: number | undefined, used: number, capacity: number) => {
+    if (chatId && capacity > 0) useContextUsage.getState().record(chatId, used, capacity)
+}
+
 export namespace Summaries {
     export const useSettingsStore = create<
         SummarySettings & { update: (changes: Partial<SummarySettings>) => void }

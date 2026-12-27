@@ -6,7 +6,9 @@ import { buildThinkRules, buildUnclosedThinkRules } from '@lib/markdown/ThinkTag
 import { ChatEntry, Chats, useInference } from '@lib/state/Chat'
 import { useChatInputTextStore } from '@lib/state/components/ChatInput'
 import { Instructs } from '@lib/state/Instructs'
+import { replaceMacros } from '@lib/state/Macros'
 import { SamplersManager } from '@lib/state/SamplerState'
+import { Summaries } from '@lib/state/Summaries'
 import { mmkv } from '@lib/storage/MMKV'
 import {
     buildCharacterRevisionOutputContract,
@@ -1610,6 +1612,81 @@ const titleGeneratorStream = async (chatId: number) => {
     fields.messages.push(entry)
 
     await buildAndSendRequest(fields)
+}
+
+/**
+ * Summarizes `range` with the user's summarizer prompt through the current connection.
+ * Never runs on its own; the summary panel calls this.
+ */
+export async function generateSummary({
+    chatId,
+    range,
+    onData,
+    onEnd,
+    onError,
+}: {
+    chatId: number
+    range: ChatEntry[]
+    onData?: (text: string) => void
+    onEnd: (summary: string) => void
+    onError?: () => void
+}) {
+    const fields = await obtainFields()
+    if (!fields || range.length === 0) {
+        onError?.()
+        return
+    }
+    const settings = Summaries.useSettingsStore.getState()
+    const transcript = range
+        .map((entry) => `${entry.name}: ${entry.swipes[entry.swipe_id]?.swipe ?? ''}`)
+        .join('\n\n')
+    fields.samplers.genamt = settings.maxOutputTokens
+    fields.includeLorebooks = false
+    fields.sillyTavernGenerationType = 'quiet'
+    fields.chatId = chatId
+    fields.standaloneTask = {
+        systemPrompt: replaceMacros(settings.prompt),
+        excludedSillyTavernPromptIdentifiers: ['jailbreak', 'chatHistory'],
+    }
+    fields.messages = [
+        {
+            id: -1,
+            chat_id: -1,
+            name: '',
+            is_user: true,
+            order: 0,
+            swipe_id: 0,
+            swipes: [
+                {
+                    id: -1,
+                    entry_id: -1,
+                    swipe: `Conversation to summarize:\n\n${transcript}`,
+                    send_date: new Date(),
+                    gen_started: new Date(),
+                    gen_finished: new Date(),
+                    timings: null,
+                },
+            ],
+            attachments: [],
+        },
+    ]
+    const pruneOutput = createThinkingOutputPruner(fields.instruct)
+    let output = ''
+    fields.onData = (text) => {
+        output += text
+        onData?.(pruneOutput(output).trim())
+    }
+    fields.onEnd = () => {
+        const summary = pruneOutput(output).trim()
+        if (summary) onEnd(summary)
+        else {
+            Logger.errorToast('Summary came back empty')
+            onError?.()
+        }
+    }
+    fields.onError = () => onError?.()
+    const abort = await buildAndSendRequest(fields)
+    return abort
 }
 
 const getModelContextLength = (config: APIConfiguration, values: APIValues): number | undefined => {

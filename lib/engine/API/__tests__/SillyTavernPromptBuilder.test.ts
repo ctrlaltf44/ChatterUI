@@ -10,6 +10,7 @@ jest.mock('@lib/state/Logger', () => ({
         warnToast: jest.fn(),
     },
 }))
+jest.mock('@lib/state/Summaries', () => ({ recordContextUsage: jest.fn() }))
 jest.mock('@lib/state/AuthorNotes', () => ({
     AuthorNotes: { db: { query: { activeForChat: jest.fn(async () => []) } } },
 }))

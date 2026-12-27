@@ -26,6 +26,7 @@ jest.mock('@lib/state/Logger', () => ({
     },
 }))
 jest.mock('@lib/state/Summaries', () => ({
+    recordContextUsage: jest.fn(),
     applySummaries: (messages: unknown[]) => ({ messages: messages, summaryText: '', count: 0 }),
     Summaries: {
         db: {

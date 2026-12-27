@@ -5,6 +5,7 @@ import { ChatEntry } from '@lib/state/Chat'
 import { Logger } from '@lib/state/Logger'
 import { Lorebooks } from '@lib/state/Lorebooks'
 import { replaceMacros } from '@lib/state/Macros'
+import { recordContextUsage } from '@lib/state/Summaries'
 import { mmkv } from '@lib/storage/MMKV'
 import { readBase64Async } from '@lib/utils/File'
 import { Macro } from '@lib/utils/Macros'
@@ -190,9 +191,12 @@ export const buildSillyTavernChatCompletionContext = async (params: ContextBuild
         completionFeats.contentName
     )
 
-    Logger.info(
-        `Approximate Context Size: ${mandatoryLength + absoluteLength + (await countMessages(historyMessages, tokenizer, completionFeats.contentName))} tokens`
-    )
+    const contextSize =
+        mandatoryLength +
+        absoluteLength +
+        (await countMessages(historyMessages, tokenizer, completionFeats.contentName))
+    if (!params.standaloneTask) recordContextUsage(params.chatId, contextSize, maxLength)
+    Logger.info(`Approximate Context Size: ${contextSize} tokens`)
     Logger.info(`${(performance.now() - delta).toFixed(2)}ms taken to build prompt preset context`)
     if (mmkv.getBoolean(AppSettings.PrintContext)) Logger.info(JSON.stringify(postProcessed))
 
