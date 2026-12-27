@@ -55,9 +55,31 @@ export const readPreferences = (storage: PreferenceStorage): Preferences => {
     return result
 }
 
-export const writePreferences = (storage: PreferenceStorage, values: Preferences) => {
-    storage.clearAll()
-    for (const [key, entry] of Object.entries(values)) storage.set(key, entry.value)
+/** Splits a snapshot into the connection list and everything else. */
+export const splitPreferences = (values: Preferences) => {
+    const { [Storage.API]: connections, ...settings } = values
+    return { settings: settings, connections: connections }
+}
+
+/**
+ * Writes only the sections present in the backup. `replaceSettings` clears every other
+ * key first; the connection list is left alone unless the backup carries it.
+ */
+export const writePreferences = (
+    storage: PreferenceStorage,
+    values: Preferences,
+    { replaceSettings, connections }: { replaceSettings: boolean; connections: boolean }
+) => {
+    const keepConnections = storage.getString(Storage.API)
+    if (replaceSettings) {
+        storage.clearAll()
+        if (!connections && keepConnections !== undefined) storage.set(Storage.API, keepConnections)
+    }
+    for (const [key, entry] of Object.entries(values)) {
+        if (key === Storage.API && !connections) continue
+        if (key !== Storage.API && !replaceSettings) continue
+        storage.set(key, entry.value)
+    }
 }
 
 // API keys never live in MMKV (they are in SecureStore), so the snapshot is key-free by default.

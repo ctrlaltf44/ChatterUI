@@ -37,11 +37,26 @@ describe('backup preferences', () => {
         expect(snapshot[Storage.Logs]).toBeUndefined()
 
         const target = memoryStorage({ leftover: 'x' })
-        writePreferences(target, JSON.parse(JSON.stringify(snapshot)))
+        writePreferences(target, JSON.parse(JSON.stringify(snapshot)), {
+            replaceSettings: true,
+            connections: true,
+        })
         expect(Object.fromEntries(target.data)).toEqual({
             [AppSettings.DarkMode]: false,
             [Global.CPUThreads]: 6,
             [Storage.LorebookSettings]: '{"state":{"scanDepth":3}}',
+        })
+    })
+
+    test('restoring settings only keeps the existing connection list', () => {
+        const snapshot = readPreferences(
+            memoryStorage({ [AppSettings.DarkMode]: true, [Storage.API]: '{"new":1}' })
+        )
+        const target = memoryStorage({ [Storage.API]: '{"mine":1}', other: 'x' })
+        writePreferences(target, snapshot, { replaceSettings: true, connections: false })
+        expect(Object.fromEntries(target.data)).toEqual({
+            [AppSettings.DarkMode]: true,
+            [Storage.API]: '{"mine":1}',
         })
     })
 

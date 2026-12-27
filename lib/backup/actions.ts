@@ -8,6 +8,7 @@ import { unzip, zip } from 'react-native-zip-archive'
 import { z } from 'zod'
 
 import { sqliteDB } from '@db'
+import { Storage } from '@lib/enums/Storage'
 import { useInference } from '@lib/state/Chat'
 import { mmkv } from '@lib/storage/MMKV'
 import { AppDirectory } from '@lib/utils/File'
@@ -15,6 +16,7 @@ import appConfig from 'app.config'
 
 import { checkDatabaseCompatibility } from './compatibility'
 import {
+    splitPreferences,
     connectionCredentialIds,
     credentialStorageKey,
     preferencesSchema,
@@ -22,21 +24,48 @@ import {
     writePreferences,
 } from './preferences'
 
+export type BackupOptions = {
+    settings: boolean
+    images: boolean
+    attachments: boolean
+    connections: boolean
+    apiKeys: boolean
+}
+
 const manifestSchema = z.object({
     format: z.literal('chatterui-bb-backup'),
     version: z.literal(1),
     appVersion: z.string(),
     createdAt: z.string(),
-    includesApiKeys: z.boolean(),
+    // Absent sections are left untouched on restore.
+    sections: z.object({
+        settings: z.boolean(),
+        images: z.boolean(),
+        attachments: z.boolean(),
+        connections: z.boolean(),
+        apiKeys: z.boolean(),
+    }),
 })
 const credentialsSchema = z.record(z.string())
 
-// Character images, chat attachments and app assets. Models are not backed up.
+// Models are never backed up. Character pictures and backgrounds share the images option.
 const mediaDirectories = [
-    { name: 'characters', uri: AppDirectory.CharacterPath },
-    { name: 'attachments', uri: AppDirectory.Attachments },
-    { name: 'appAssets', uri: AppDirectory.Assets },
-]
+    { name: 'characters', uri: AppDirectory.CharacterPath, option: 'images' },
+    { name: 'appAssets', uri: AppDirectory.Assets, option: 'images' },
+    { name: 'attachments', uri: AppDirectory.Attachments, option: 'attachments' },
+] as const
+
+/** Bytes each optional media section would add, for the export screen. */
+export const mediaSizes = () => {
+    const sizeOf = (uri: string) => {
+        const directory = new Directory(uri)
+        return directory.exists ? (directory.size ?? 0) : 0
+    }
+    return {
+        images: sizeOf(AppDirectory.CharacterPath) + sizeOf(AppDirectory.Assets),
+        attachments: sizeOf(AppDirectory.Attachments),
+    }
+}
 const livePath = `${Paths.document.uri}SQLite/db.db`
 
 const nativePath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''))
@@ -68,7 +97,7 @@ const copyInto = async (source: Directory, destination: Directory) => {
 export type BackupStage = 'preparing' | 'packing' | 'saving' | 'extracting' | 'validating'
 
 /** Writes a zip with the database, preferences, media and (optionally) API keys. */
-export const exportBackup = (includeApiKeys: boolean, report: (stage: BackupStage) => void) =>
+export const exportBackup = (options: BackupOptions, report: (stage: BackupStage) => void) =>
     guard(async () => {
         const root = new Directory(Paths.cache, `backup-${randomUUID()}`)
         try {
@@ -85,8 +114,17 @@ export const exportBackup = (includeApiKeys: boolean, report: (stage: BackupStag
             }
 
             const preferences = readPreferences(mmkv)
-            new File(payload, 'preferences.json').write(JSON.stringify(preferences))
-            if (includeApiKeys) {
+            const { settings, connections } = splitPreferences(preferences)
+            const exported = {
+                ...(options.settings ? settings : {}),
+                ...(options.connections && connections ? { [Storage.API]: connections } : {}),
+            }
+            new File(payload, 'preferences.json').write(JSON.stringify(exported))
+            const sections = {
+                ...options,
+                apiKeys: options.connections && options.apiKeys,
+            }
+            if (sections.apiKeys) {
                 const credentials: Record<string, string> = {}
                 for (const id of connectionCredentialIds(preferences)) {
                     const key = await SecureStore.getItemAsync(credentialStorageKey(id))
@@ -94,8 +132,9 @@ export const exportBackup = (includeApiKeys: boolean, report: (stage: BackupStag
                 }
                 new File(payload, 'credentials.json').write(JSON.stringify(credentials))
             }
-            for (const { name, uri } of mediaDirectories)
-                await copyInto(new Directory(uri), new Directory(payload, name))
+            for (const { name, uri, option } of mediaDirectories)
+                if (options[option])
+                    await copyInto(new Directory(uri), new Directory(payload, name))
 
             new File(payload, 'manifest.json').write(
                 JSON.stringify({
@@ -103,7 +142,7 @@ export const exportBackup = (includeApiKeys: boolean, report: (stage: BackupStag
                     version: 1,
                     appVersion: appConfig.expo.version,
                     createdAt: new Date().toISOString(),
-                    includesApiKeys: includeApiKeys,
+                    sections: sections,
                 })
             )
 
@@ -154,7 +193,8 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
                 preferencesSchema,
                 'preferences'
             )
-            const credentials = manifest.includesApiKeys
+            const { sections } = manifest
+            const credentials = sections.apiKeys
                 ? readJson(new File(payload, 'credentials.json'), credentialsSchema, 'API keys')
                 : {}
             const databaseFile = new File(payload, 'database.sqlite')
@@ -178,7 +218,8 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
             new File(livePath).delete()
             databaseFile.copy(new File(livePath))
 
-            for (const { name, uri: target } of mediaDirectories) {
+            for (const { name, uri: target, option } of mediaDirectories) {
+                if (!sections[option]) continue
                 const live = new Directory(target)
                 if (live.exists) {
                     const aside = new Directory(root, `previous-${name}`)
@@ -187,7 +228,10 @@ export const restoreBackup = (uri: string, report: (stage: BackupStage) => void)
                 }
                 await copyInto(new Directory(payload, name), new Directory(target))
             }
-            writePreferences(mmkv, preferences)
+            writePreferences(mmkv, preferences, {
+                replaceSettings: sections.settings,
+                connections: sections.connections,
+            })
             for (const [id, key] of Object.entries(credentials))
                 await SecureStore.setItemAsync(credentialStorageKey(id), key)
             rollback.delete()
