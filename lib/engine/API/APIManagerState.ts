@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { useShallow } from 'zustand/react/shallow'
 
+import { credentialStorageKey } from '@lib/backup/preferences'
 import { Storage } from '@lib/enums/Storage'
 import { Logger } from '@lib/state/Logger'
 import { createMMKVStorage } from '@lib/storage/MMKV'
@@ -147,8 +148,6 @@ const warnInsecureCredential = (value: APIManagerValue) => {
 
 const removePersistedKeys = (values: APIManagerValue[] = []) =>
     values.map((value) => ({ ...value, key: '' }))
-
-const credentialStorageKey = (id: string) => `api-credential-${id}`
 
 const persistCredential = (value: APIManagerValue) => {
     if (!value.credentialId) return

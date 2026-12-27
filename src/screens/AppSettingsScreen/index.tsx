@@ -5,6 +5,7 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import HeaderTitle from '@components/views/HeaderTitle'
 import { Theme } from '@lib/theme/ThemeManager'
 
+import BackupSettings from './BackupSettings'
 import CharacterSettings from './CharacterSettings'
 import ChatSettings from './ChatSettings'
 import ChatWindowSettings from './ChatWindowSettings'
@@ -36,6 +37,7 @@ const AppSettingsMenu = () => {
             <NotificationSettings />
             <ScreenSettings />
             <SecuritySettings />
+            <BackupSettings />
             <DatabaseSettings />
 
             <View style={{ paddingVertical: spacing.xl3 }} />
