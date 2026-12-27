@@ -2,6 +2,8 @@
 
 ChatterUI is a native mobile frontend for chatting with characters and assistants through remote LLM APIs. This fork is remote-only: on-device model inference and text-to-speech are not included.
 
+> **Note:** This is a personal fork that split from upstream [Vali-98/ChatterUI](https://github.com/Vali-98/ChatterUI) in April 2026 (`839dab2`). It is not kept in sync and will likely stay behind upstream. The database schema, folder layout, lorebooks and macros differ, so upstream releases and backups are not interchangeable with this build. Selected upstream ideas may be ported by hand.
+
 ## Features
 
 -   Connect to commercial, self-hosted, and generic remote APIs.
