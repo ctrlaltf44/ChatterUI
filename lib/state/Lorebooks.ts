@@ -189,18 +189,41 @@ const escapeRegExp = (value: string) => {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+// Whole-word regexes are compiled once per key and reused across scans.
+const MAX_WORD_REGEX_CACHE = 2000
+const wordRegexCache = new Map<string, RegExp>()
+const getWordRegex = (needle: string) => {
+    let regex = wordRegexCache.get(needle)
+    if (!regex) {
+        if (wordRegexCache.size >= MAX_WORD_REGEX_CACHE) wordRegexCache.clear()
+        regex = new RegExp(`(^|\\W)${escapeRegExp(needle)}(?=\\W|$)`)
+        wordRegexCache.set(needle, regex)
+    }
+    return regex
+}
+
+// Lowercasing the scan text once per scan instead of once per key.
+const lowerTextCache = { source: '', lower: '' }
+const toLower = (text: string) => {
+    if (lowerTextCache.source !== text) {
+        lowerTextCache.source = text
+        lowerTextCache.lower = text.toLocaleLowerCase()
+    }
+    return lowerTextCache.lower
+}
+
 const matchesKey = (
     text: string,
     key: string,
     { caseSensitive, matchWholeWords }: { caseSensitive: boolean; matchWholeWords: boolean }
 ) => {
     if (!key.trim()) return false
-    const haystack = caseSensitive ? text : text.toLocaleLowerCase()
+    const haystack = caseSensitive ? text : toLower(text)
     const needle = caseSensitive ? key : key.toLocaleLowerCase()
 
     if (matchWholeWords) {
         if (needle.split(/\s+/).length > 1) return haystack.includes(needle)
-        return new RegExp(`(^|\\W)${escapeRegExp(needle)}(?=\\W|$)`).test(haystack)
+        return getWordRegex(needle).test(haystack)
     }
 
     return haystack.includes(needle)
@@ -338,6 +361,43 @@ const getEntryBudget = (maxLength: number, settings: LorebookSettings) => {
     return percentBudget
 }
 
+type LorebookWithEntries = typeof lorebooks.$inferSelect & {
+    entries: (typeof lorebookEntries.$inferSelect)[]
+}
+
+const mapBookEntries = (book: LorebookWithEntries) =>
+    book.entries
+        .filter((entry) => entry.enable !== false)
+        .map(
+            (entry): ActiveLorebookEntry => ({
+                bookId: book.id,
+                entryId: entry.id,
+                bookName: book.name,
+                keys: parseKeys(entry.keys),
+                secondaryKeys: parseKeys(entry.secondary_keys),
+                content: entry.content,
+                constant: entry.constant ?? false,
+                selective: entry.selective ?? false,
+                selectiveLogic: entry.selective_logic ?? 0,
+                scanDepth: book.scanDepth,
+                tokenBudget: book.tokenBudget,
+                recursiveScanning: book.recursiveScanning ?? false,
+                insertionOrder: entry.insertion_order ?? 100,
+                position: entry.position,
+                priority: entry.priority ?? 100,
+                caseSensitive: entry.case_sensitive,
+                matchWholeWords: entry.match_whole_words,
+            })
+        )
+
+const isUsableEntry = (entry: ActiveLorebookEntry) =>
+    !!entry.content.trim() && (entry.constant || entry.keys.length > 0)
+
+const compareEntries = (a: ActiveLorebookEntry, b: ActiveLorebookEntry) =>
+    b.priority - a.priority ||
+    b.insertionOrder - a.insertionOrder ||
+    a.bookName.localeCompare(b.bookName)
+
 export namespace Lorebooks {
     export const useSettingsStore = create<LorebookSettingsState>()(
         persist(
@@ -427,39 +487,10 @@ export namespace Lorebooks {
                     .flatMap((link) => {
                         const book = link.lorebook
                         if (!book) return []
-                        return book.entries
-                            .filter((entry) => entry.enable !== false)
-                            .map(
-                                (entry): ActiveLorebookEntry => ({
-                                    bookId: book.id,
-                                    entryId: entry.id,
-                                    bookName: book.name,
-                                    keys: parseKeys(entry.keys),
-                                    secondaryKeys: parseKeys(entry.secondary_keys),
-                                    content: entry.content,
-                                    constant: entry.constant ?? false,
-                                    selective: entry.selective ?? false,
-                                    selectiveLogic: entry.selective_logic ?? 0,
-                                    scanDepth: book.scanDepth,
-                                    tokenBudget: book.tokenBudget,
-                                    recursiveScanning: book.recursiveScanning ?? false,
-                                    insertionOrder: entry.insertion_order ?? 100,
-                                    position: entry.position,
-                                    priority: entry.priority ?? 100,
-                                    caseSensitive: entry.case_sensitive,
-                                    matchWholeWords: entry.match_whole_words,
-                                })
-                            )
+                        return mapBookEntries(book)
                     })
-                    .filter(
-                        (entry) => entry.content.trim() && (entry.constant || entry.keys.length > 0)
-                    )
-                    .sort(
-                        (a, b) =>
-                            b.priority - a.priority ||
-                            b.insertionOrder - a.insertionOrder ||
-                            a.bookName.localeCompare(b.bookName)
-                    )
+                    .filter(isUsableEntry)
+                    .sort(compareEntries)
             }
 
             export const chatEntries = async (chatId?: number) => {
@@ -480,43 +511,26 @@ export namespace Lorebooks {
                     .flatMap((link) => {
                         const book = link.lorebook
                         if (!book) return []
-                        return book.entries
-                            .filter((entry) => entry.enable !== false)
-                            .map(
-                                (entry): ActiveLorebookEntry => ({
-                                    bookId: book.id,
-                                    entryId: entry.id,
-                                    bookName: book.name,
-                                    keys: parseKeys(entry.keys),
-                                    secondaryKeys: parseKeys(entry.secondary_keys),
-                                    content: entry.content,
-                                    constant: entry.constant ?? false,
-                                    selective: entry.selective ?? false,
-                                    selectiveLogic: entry.selective_logic ?? 0,
-                                    scanDepth: book.scanDepth,
-                                    tokenBudget: book.tokenBudget,
-                                    recursiveScanning: book.recursiveScanning ?? false,
-                                    insertionOrder: entry.insertion_order ?? 100,
-                                    position: entry.position,
-                                    priority: entry.priority ?? 100,
-                                    caseSensitive: entry.case_sensitive,
-                                    matchWholeWords: entry.match_whole_words,
-                                })
-                            )
+                        return mapBookEntries(book)
                     })
-                    .filter(
-                        (entry) => entry.content.trim() && (entry.constant || entry.keys.length > 0)
-                    )
-                    .sort(
-                        (a, b) =>
-                            b.priority - a.priority ||
-                            b.insertionOrder - a.insertionOrder ||
-                            a.bookName.localeCompare(b.bookName)
-                    )
+                    .filter(isUsableEntry)
+                    .sort(compareEntries)
+            }
+
+            export const globalEntries = async () => {
+                const books = await database.query.lorebooks.findMany({
+                    where: eq(lorebooks.global, true),
+                    with: { entries: true },
+                })
+                return books.flatMap(mapBookEntries).filter(isUsableEntry).sort(compareEntries)
             }
         }
 
         export namespace mutate {
+            export const setGlobal = async (id: number, global: boolean) => {
+                await database.update(lorebooks).set({ global }).where(eq(lorebooks.id, id))
+            }
+
             export const linkToCharacter = async ({
                 characterId,
                 lorebookId,
@@ -695,8 +709,9 @@ export namespace Lorebooks {
         const settings = useSettingsStore.getState()
         const characterEntries = await db.query.characterEntries(characterId)
         const chatEntries = await db.query.chatEntries(chatId)
+        const globalEntries = await db.query.globalEntries()
         const seenEntries = new Set<string>()
-        const entries = [...characterEntries, ...chatEntries].filter((entry) => {
+        const entries = [...characterEntries, ...chatEntries, ...globalEntries].filter((entry) => {
             const id = getEntryId(entry)
             if (seenEntries.has(id)) return false
             seenEntries.add(id)

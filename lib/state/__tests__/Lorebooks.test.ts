@@ -82,6 +82,7 @@ describe('Lorebooks prompt selection', () => {
             maxRecursionSteps: 0,
         })
         jest.spyOn(Lorebooks.db.query, 'chatEntries').mockResolvedValue([])
+        jest.spyOn(Lorebooks.db.query, 'globalEntries').mockResolvedValue([])
     })
 
     test('enforces one global budget, including wrappers, and independent per-book budgets', async () => {
@@ -126,6 +127,19 @@ describe('Lorebooks prompt selection', () => {
         const result = await build()
 
         expect(result.rawText).toBe('opens-door\nfinds-key')
+    })
+
+    test('includes global lorebooks once even when also linked', async () => {
+        const shared = entry({ bookId: 9, entryId: 1, content: 'global-lore' })
+        jest.spyOn(Lorebooks.db.query, 'characterEntries').mockResolvedValue([shared] as never)
+        jest.spyOn(Lorebooks.db.query, 'globalEntries').mockResolvedValue([
+            shared,
+            entry({ bookId: 10, entryId: 2, content: 'world-rules' }),
+        ] as never)
+
+        const result = await build()
+
+        expect(result.rawText).toBe('global-lore\nworld-rules')
     })
 
     test('keeps before/after text and caches token counts for duplicate content', async () => {

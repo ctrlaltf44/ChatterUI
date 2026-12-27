@@ -1,0 +1,1 @@
+ALTER TABLE `lorebooks` ADD `global` integer DEFAULT false NOT NULL;

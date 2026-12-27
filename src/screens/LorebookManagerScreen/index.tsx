@@ -42,10 +42,12 @@ const LorebookItem = ({
     item,
     onPress,
     onDelete,
+    onToggleGlobal,
 }: {
     item: LorebookListItem
     onPress: () => void
     onDelete: (close: () => void) => void
+    onToggleGlobal: (close: () => void) => void
 }) => {
     const styles = useStyles()
     const entryCount = item.entryCount
@@ -58,7 +60,14 @@ const LorebookItem = ({
             longPress
             delayLongPress={300}
             placement="center"
-            buttons={[{ label: 'Delete', icon: 'delete', onPress: onDelete, variant: 'warning' }]}>
+            buttons={[
+                {
+                    label: item.global ? 'Remove Global' : 'Make Global',
+                    icon: 'global',
+                    onPress: onToggleGlobal,
+                },
+                { label: 'Delete', icon: 'delete', onPress: onDelete, variant: 'warning' },
+            ]}>
             <View pointerEvents="none" style={styles.item}>
                 <View style={styles.itemHeader}>
                     <Text numberOfLines={1} style={styles.title}>
@@ -76,9 +85,11 @@ const LorebookItem = ({
                 )}
 
                 <Text numberOfLines={2} style={styles.meta}>
-                    {linkedCharacters.length > 0
-                        ? `Linked to ${linkedCharacters.join(', ')}`
-                        : 'Not linked to a character'}
+                    {item.global
+                        ? 'Global: applies to every chat'
+                        : linkedCharacters.length > 0
+                          ? `Linked to ${linkedCharacters.join(', ')}`
+                          : 'Not linked to a character'}
                 </Text>
             </View>
         </ContextMenu>
@@ -264,6 +275,15 @@ const LorebookManagerScreen = () => {
                             item={item}
                             onPress={() => setSelectedLorebookId(item.id)}
                             onDelete={(close) => confirmDelete(item, close)}
+                            onToggleGlobal={async (close) => {
+                                close()
+                                await Lorebooks.db.mutate.setGlobal(item.id, !item.global)
+                                Logger.infoToast(
+                                    item.global
+                                        ? `'${item.name}' is no longer global`
+                                        : `'${item.name}' now applies to every chat`
+                                )
+                            }}
                         />
                     )}
                     removeClippedSubviews={false}

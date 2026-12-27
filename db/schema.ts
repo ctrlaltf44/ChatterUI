@@ -311,6 +311,8 @@ export const lorebooks = sqliteTable('lorebooks', {
     scanDepth: integer('scan_depth'),
     tokenBudget: integer('token_budget'),
     recursiveScanning: integer('recursive_scanning', { mode: 'boolean' }).default(false),
+    // Applies to every chat without linking.
+    global: integer('global', { mode: 'boolean' }).notNull().default(false),
 })
 
 export const lorebookEntries = sqliteTable(

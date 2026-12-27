@@ -355,6 +355,41 @@ describe('SillyTavern prompt builder parity', () => {
         ])
     })
 
+    test('expands macros inside lorebook entry text', async () => {
+        jest.mocked(Lorebooks.buildCharacterLorebookPrompt).mockResolvedValue({
+            text: '',
+            rawText: '{{char}} knows {{user}}',
+            beforeText: '{{char}} knows {{user}}',
+            afterText: '',
+            length: 9,
+            count: 1,
+        })
+        const prompts = [
+            {
+                identifier: 'worldInfoBefore',
+                name: 'World Info Before',
+                role: 'system',
+                marker: true,
+                injection_position: 0,
+            },
+            {
+                identifier: 'chatHistory',
+                name: 'History',
+                role: 'system',
+                marker: true,
+                injection_position: 0,
+            },
+        ]
+        const output = await buildSillyTavernChatCompletionContext(
+            makeParams({
+                prompts: prompts,
+                order: prompts.map((prompt) => ({ identifier: prompt.identifier, enabled: true })),
+            })
+        )
+
+        expect(output?.[0].content).toBe('Character knows User')
+    })
+
     test('skips prompts whose injection trigger does not include normal generation', async () => {
         const prompts = [
             {
