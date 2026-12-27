@@ -69,14 +69,16 @@ jobs:
                   echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
                   echo "CHATTERUI_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
+            # Offset keeps CI releases above any locally built bb.N already on the phone,
+            # otherwise Obtainium refuses the update as a downgrade.
+            - name: Set build number
+              run: echo "CHATTERUI_BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+
             - name: Generate Android project
-              env:
-                  CHATTERUI_BUILD_NUMBER: ${{ github.run_number }}
               run: npx expo prebuild --platform android --no-install
 
             - name: Build release APK
               env:
-                  CHATTERUI_BUILD_NUMBER: ${{ github.run_number }}
                   CHATTERUI_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
                   CHATTERUI_KEY_ALIAS: chatterui
                   # Every library's CMake build honors these (CMake 3.17+).
@@ -105,11 +107,11 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   NOTES: ${{ inputs.notes }}
               run: |
-                  VERSION="0.9.10-bb.${{ github.run_number }}"
+                  VERSION="0.9.10-bb.$CHATTERUI_BUILD_NUMBER"
                   TAG="v$VERSION"
                   APK="$RUNNER_TEMP/ChatterUI-$VERSION-arm64.apk"
                   cp android/app/build/outputs/apk/release/app-release.apk "$APK"
-                  BODY="${NOTES:-Build ${{ github.run_number }}}"
+                  BODY="${NOTES:-Build $CHATTERUI_BUILD_NUMBER}"
                   BODY="$BODY"$'\n\n'"Source commit: ${GITHUB_SHA::8}"
                   gh release create "$TAG" "$APK" \
                       --repo "$GITHUB_REPOSITORY" \
