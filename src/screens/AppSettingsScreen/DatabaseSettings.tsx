@@ -10,6 +10,7 @@ import ThemedButton from '@components/buttons/ThemedButton'
 import SectionTitle from '@components/text/SectionTitle'
 import Alert from '@components/views/Alert'
 import { sqliteDB } from '@db'
+import { checkDatabaseCompatibility } from '@lib/backup/compatibility'
 import { Logger } from '@lib/state/Logger'
 import { Theme } from '@lib/theme/ThemeManager'
 import { assertLocalImportFile, copyFile, deleteFile } from '@lib/utils/File'
@@ -64,6 +65,11 @@ const importDB = async (uri: string, name: string) => {
                     throw new Error(
                         `Integrity check failed: ${result?.integrity_check ?? 'unknown'}`
                     )
+                }
+                const compatibility = await checkDatabaseCompatibility(staged)
+                if (!compatibility.ok) {
+                    Logger.errorToast(compatibility.reason)
+                    throw new Error(compatibility.reason)
                 }
             } finally {
                 await staged.closeAsync()
