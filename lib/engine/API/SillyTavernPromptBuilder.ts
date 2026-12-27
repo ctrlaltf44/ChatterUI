@@ -1,5 +1,6 @@
 import { AppSettings } from '@lib/constants/GlobalValues'
 import { protectRoleplayMacros, restoreRoleplayMacros } from '@lib/engine/CharacterTaskChat'
+import { AuthorNotes } from '@lib/state/AuthorNotes'
 import { ChatEntry } from '@lib/state/Chat'
 import { Logger } from '@lib/state/Logger'
 import { Lorebooks } from '@lib/state/Lorebooks'
@@ -17,6 +18,7 @@ import {
 } from '@lib/utils/SillyTavernPreset'
 
 import type { ContextBuilderParams, Message } from './ContextBuilder'
+import { insertAtDepth } from './InsertAtDepth'
 import { postProcessSillyTavernMessages } from './SillyTavernPromptPostProcessing'
 
 type ContentTypes =
@@ -100,6 +102,11 @@ export const buildSillyTavernChatCompletionContext = async (params: ContextBuild
         const materialized = materializePrompt(prompt, params, promptState)
         if (!materialized) continue
         relativeMessages.push(createMessage(prompt.role ?? 'system', materialized, params))
+    }
+
+    if (!params.standaloneTask) {
+        const notes = await AuthorNotes.db.query.activeForChat(character?.id, params.chatId)
+        absolutePrompts.push(...notes.map(authorNoteToPrompt))
     }
 
     const taskMessages = taskPrompt ? [createRawMessage('system', taskPrompt, params)] : []
@@ -245,6 +252,18 @@ const shouldTriggerPrompt = (prompt: SillyTavernPrompt | undefined, generationTy
     }
     return prompt.injection_trigger.includes(generationType)
 }
+
+// Author notes reuse the preset's depth injection, so macros and budgeting apply to them too.
+const authorNoteToPrompt = (note: AuthorNotes.Note): SillyTavernPrompt => ({
+    identifier: `author_note_${note.id}`,
+    name: note.name,
+    role: note.role,
+    content: note.content,
+    injection_position: 1,
+    injection_depth: Math.max(0, note.depth),
+    injection_order: note.priority,
+    forbid_overrides: true,
+})
 
 const materializePrompt = (
     prompt: SillyTavernPrompt,
@@ -503,25 +522,13 @@ const applyAbsoluteInjections = (
             return roleSort(a.prompt.role) - roleSort(b.prompt.role)
         })
 
-    const output = [...messages]
-    const depths = [
-        ...new Set(injections.map((item) => Math.max(0, item.prompt.injection_depth ?? 4))),
-    ]
-
-    for (const depth of depths) {
-        const group = injections.filter(
-            (injection) => Math.max(0, injection.prompt.injection_depth ?? 4) === depth
-        )
-        const index = Math.max(0, output.length - depth)
-        output.splice(
-            index,
-            0,
-            ...group.map((injection) =>
-                createMessage(injection.prompt.role ?? 'system', injection.content, params)
-            )
-        )
-    }
-    return output
+    return insertAtDepth(
+        messages,
+        injections.map((injection) => ({
+            depth: injection.prompt.injection_depth ?? 4,
+            item: createMessage(injection.prompt.role ?? 'system', injection.content, params),
+        }))
+    )
 }
 
 // Sends the newest user message after every preset prompt and depth injection.

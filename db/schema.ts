@@ -466,6 +466,36 @@ export const modelDataRelations = relations(model_data, ({ one }) => ({
     }),
 }))
 
+// AUTHOR NOTES
+
+// A note with no chat_id and no character_id is global.
+export const authorNotes = sqliteTable(
+    'author_notes',
+    {
+        id: integer('id', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+        name: text('name').notNull().default('New Note'),
+        content: text('content').notNull().default(''),
+        depth: integer('depth', { mode: 'number' }).notNull().default(4),
+        priority: integer('priority', { mode: 'number' }).notNull().default(0),
+        role: text('role', { enum: ['system', 'user', 'assistant'] })
+            .notNull()
+            .default('system'),
+        active: integer('active', { mode: 'boolean' }).notNull().default(true),
+        chat_id: integer('chat_id', { mode: 'number' }).references(() => chats.id, {
+            onDelete: 'cascade',
+        }),
+        character_id: integer('character_id', { mode: 'number' }).references(() => characters.id, {
+            onDelete: 'cascade',
+        }),
+    },
+    (table) => [
+        index('author_notes_chat_idx').on(table.chat_id),
+        index('author_notes_character_idx').on(table.character_id),
+    ]
+)
+
+export type AuthorNoteType = typeof authorNotes.$inferSelect
+
 // Types
 
 export type ModelDataType = typeof model_data.$inferSelect

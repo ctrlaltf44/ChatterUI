@@ -37,6 +37,7 @@ import m0032 from './0032_witty_user_profile_names.sql'
 import m0033 from './0033_complex_kylun.sql'
 import m0034 from './0034_awesome_legion.sql'
 import m0035 from './0035_global_lorebooks.sql'
+import m0036 from './0036_author_notes.sql'
 
 export default {
     journal,
@@ -77,5 +78,6 @@ export default {
         m0033,
         m0034,
         m0035,
+        m0036,
     },
 }

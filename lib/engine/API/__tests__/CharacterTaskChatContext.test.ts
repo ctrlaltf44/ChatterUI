@@ -25,6 +25,9 @@ jest.mock('@lib/state/Logger', () => ({
         warnToast: jest.fn(),
     },
 }))
+jest.mock('@lib/state/AuthorNotes', () => ({
+    AuthorNotes: { db: { query: { activeForChat: jest.fn(async () => []) } } },
+}))
 jest.mock('@lib/state/Lorebooks', () => ({
     Lorebooks: {
         buildCharacterLorebookPrompt: jest.fn(async () => ({
@@ -656,5 +659,21 @@ describe('character task chat context', () => {
             '{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Amber"}}',
             'FIX THE GREETING',
         ])
+    })
+})
+
+describe('insertAtDepth', () => {
+    test('places notes by distance from the end and clamps past the start', () => {
+        const { insertAtDepth } = require('../InsertAtDepth') as typeof import('../InsertAtDepth')
+        expect(
+            insertAtDepth(
+                ['a', 'b', 'c'],
+                [
+                    { depth: 0, item: 'end' },
+                    { depth: 2, item: 'mid' },
+                    { depth: 9, item: 'top' },
+                ]
+            )
+        ).toEqual(['top', 'a', 'mid', 'b', 'c', 'end'])
     })
 })

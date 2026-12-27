@@ -10,6 +10,9 @@ jest.mock('@lib/state/Logger', () => ({
         warnToast: jest.fn(),
     },
 }))
+jest.mock('@lib/state/AuthorNotes', () => ({
+    AuthorNotes: { db: { query: { activeForChat: jest.fn(async () => []) } } },
+}))
 jest.mock('@lib/state/Lorebooks', () => ({
     Lorebooks: {
         buildCharacterLorebookPrompt: jest.fn(async () => ({
@@ -41,6 +44,7 @@ jest.mock('@lib/utils/File', () => ({
     readBase64Async: jest.fn(),
 }))
 
+const { AuthorNotes } = require('@lib/state/AuthorNotes') as typeof import('@lib/state/AuthorNotes')
 const { Lorebooks } = require('@lib/state/Lorebooks') as typeof import('@lib/state/Lorebooks')
 const { readBase64Async } = require('@lib/utils/File') as typeof import('@lib/utils/File')
 const { buildSillyTavernChatCompletionContext } =
@@ -388,6 +392,50 @@ describe('SillyTavern prompt builder parity', () => {
         )
 
         expect(output?.[0].content).toBe('Character knows User')
+    })
+
+    test('injects active author notes at their depth with macros expanded', async () => {
+        jest.mocked(AuthorNotes.db.query.activeForChat).mockResolvedValueOnce([
+            {
+                id: 1,
+                name: 'Note',
+                content: 'NOTE FOR {{char}}',
+                depth: 1,
+                priority: 0,
+                role: 'system',
+                active: true,
+                chat_id: 5,
+                character_id: null,
+            },
+        ])
+        const prompts = [
+            {
+                identifier: 'main',
+                name: 'Main',
+                role: 'system',
+                content: 'MAIN',
+                injection_position: 0,
+            },
+            {
+                identifier: 'chatHistory',
+                name: 'History',
+                role: 'system',
+                marker: true,
+                injection_position: 0,
+            },
+        ]
+        const output = await buildSillyTavernChatCompletionContext(
+            makeParams({
+                prompts: prompts,
+                order: prompts.map((prompt) => ({ identifier: prompt.identifier, enabled: true })),
+            })
+        )
+
+        expect(output?.map((message) => message.content)).toEqual([
+            'MAIN',
+            'NOTE FOR Character',
+            'LATEST USER TURN',
+        ])
     })
 
     test('skips prompts whose injection trigger does not include normal generation', async () => {

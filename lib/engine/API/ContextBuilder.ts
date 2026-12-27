@@ -1,6 +1,7 @@
 import { AppSettings } from '@lib/constants/GlobalValues'
 import { protectRoleplayMacros, restoreRoleplayMacros } from '@lib/engine/CharacterTaskChat'
 import { buildThinkRules } from '@lib/markdown/ThinkTags'
+import { AuthorNotes } from '@lib/state/AuthorNotes'
 import { CharacterCardData, CharacterTokenCache } from '@lib/state/Characters'
 import { ChatEntry } from '@lib/state/Chat'
 import { defaultSystemPromptFormat, InstructTokenCache, InstructType } from '@lib/state/Instructs'
@@ -12,6 +13,7 @@ import { readBase64Async } from '@lib/utils/File'
 import { Macro } from '@lib/utils/Macros'
 
 import { APIConfiguration, APIValues, SillyTavernGenerationType } from './APIBuilder.types'
+import { insertAtDepth } from './InsertAtDepth'
 import { buildSillyTavernChatCompletionContext } from './SillyTavernPromptBuilder'
 
 export type MessageLoader = {
@@ -145,7 +147,11 @@ export const buildChatCompletionContext = async ({
           })
         : { text: '', length: 0, count: 0 }
     const initial = systemPrompt + lorebookPrompt.text
-    let total_length = systemPromptLength + lorebookPrompt.length + taskPromptLength
+    const authorNotes = await loadAuthorNotes(character?.id, chatId, standaloneTask, (text) =>
+        tokenizer(replaceMacrosInternal(text, instruct))
+    )
+    let total_length =
+        systemPromptLength + lorebookPrompt.length + taskPromptLength + authorNotes.length
     let first_message_reached = false
     if (includeLorebooks) Logger.info(`Lorebook entries injected: ${lorebookPrompt.count}`)
 
@@ -272,7 +278,22 @@ export const buildChatCompletionContext = async ({
             [completionFeats.contentName]: apiValues.firstMessage,
         })
 
-    const output = [...payload, ...messageBuffer.reverse()]
+    const history = insertAtDepth(
+        messageBuffer.reverse(),
+        authorNotes.notes.map((note) => ({
+            depth: note.depth,
+            item: {
+                role:
+                    note.role === 'system'
+                        ? completionFeats.systemRole
+                        : note.role === 'user'
+                          ? completionFeats.userRole
+                          : completionFeats.assistantRole,
+                [completionFeats.contentName]: replaceMacrosInternal(note.content, instruct),
+            },
+        }))
+    )
+    const output = [...payload, ...history]
     const finalLength = await countMessageTokens(output, tokenizer, completionFeats.contentName)
     Logger.info(`Approximate Context Size: ${finalLength} tokens`)
     Logger.info(`${(performance.now() - delta).toFixed(2)}ms taken to build context`)
@@ -324,11 +345,15 @@ export const buildTextCompletionContext = async ({
           })
         : { text: '', length: 0, count: 0 }
     let payload = systemPrompt + lorebookPrompt.text
-    const payloadLength = systemPromptLength + lorebookPrompt.length + taskPromptLength
+    const authorNotes = await loadAuthorNotes(character?.id, chatId, standaloneTask, (text) =>
+        tokenizer(formatTextNote(text, instruct))
+    )
+    const payloadLength =
+        systemPromptLength + lorebookPrompt.length + taskPromptLength + authorNotes.length
     if (includeLorebooks) Logger.info(`Lorebook entries injected: ${lorebookPrompt.count}`)
 
     // suffix must be delayed for example messages
-    let message_acc = ``
+    const message_shards: string[] = []
     let message_acc_length = 0
     let is_last = true
     let index = messages.length - 1
@@ -405,7 +430,7 @@ export const buildTextCompletionContext = async ({
         // ensure no more is_last checks after this
         is_last = false
         message_acc_length += shard_length
-        message_acc = message_shard + message_acc
+        message_shards.unshift(message_shard)
         index--
     }
 
@@ -425,6 +450,13 @@ export const buildTextCompletionContext = async ({
     }
 
     payload += instruct.system_suffix
+    const message_acc = insertAtDepth(
+        message_shards,
+        authorNotes.notes.map((note) => ({
+            depth: note.depth,
+            item: formatTextNote(note.content, instruct),
+        }))
+    ).join('')
     if (taskPrompt) {
         payload = [
             replaceMacrosInternal(payload, instruct),
@@ -457,6 +489,26 @@ const getMacroRules = (instruct: InstructType) => {
     }
     // for expansion
     return data
+}
+
+// Text completion has no roles, so notes go in as system turns of the instruct format.
+const formatTextNote = (text: string, instruct: InstructType) =>
+    `${instruct.system_prefix}${text}${instruct.system_suffix}${instruct.wrap ? '\n' : ''}`
+
+type LoadedAuthorNotes = { notes: AuthorNotes.Note[]; length: number }
+
+const loadAuthorNotes = async (
+    characterId: number | undefined,
+    chatId: number | undefined,
+    standaloneTask: StandaloneTaskContext | undefined,
+    countTokens: (text: string) => Promise<number> | number
+): Promise<LoadedAuthorNotes> => {
+    if (standaloneTask) return { notes: [], length: 0 }
+    const notes = await AuthorNotes.db.query.activeForChat(characterId, chatId)
+    let length = 0
+    for (const note of notes) length += await countTokens(note.content)
+    if (notes.length) Logger.info(`Author notes injected: ${notes.length}`)
+    return { notes, length }
 }
 
 const replaceMacrosInternal = (data: string, instruct: InstructType) => {

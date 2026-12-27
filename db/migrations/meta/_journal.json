@@ -253,6 +253,13 @@
             "when": 1798390817640,
             "tag": "0035_global_lorebooks",
             "breakpoints": true
+        },
+        {
+            "idx": 36,
+            "version": "6",
+            "when": 1798391402284,
+            "tag": "0036_author_notes",
+            "breakpoints": true
         }
     ]
 }
