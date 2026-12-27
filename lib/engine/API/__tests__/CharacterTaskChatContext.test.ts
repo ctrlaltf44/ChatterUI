@@ -26,7 +26,7 @@ jest.mock('@lib/state/Logger', () => ({
     },
 }))
 jest.mock('@lib/state/Summaries', () => ({
-    applySummaries: (messages: unknown[]) => ({ messages, summaryText: '', count: 0 }),
+    applySummaries: (messages: unknown[]) => ({ messages: messages, summaryText: '', count: 0 }),
     Summaries: {
         db: {
             query: {
