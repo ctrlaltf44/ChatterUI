@@ -28,23 +28,18 @@ import doubleQuotePlugin from './MarkdownQuotePlugin'
 import thinkPlugin from './MarkdownThinkPlugin'
 import { buildThinkTags } from './ThinkTags'
 
+// React Native's URL class appends '/' to paths without ?/# (breaking image links) and
+// misreads '@' in paths as credentials, so validate the raw string instead.
 const safeExternalURL = (value: unknown) => {
-    if (typeof value !== 'string' || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value)) {
-        return undefined
-    }
-    try {
-        const url = new URL(value)
-        if (!['https:', 'http:', 'mailto:'].includes(url.protocol.toLowerCase())) return undefined
-        if (
-            (url.protocol === 'https:' || url.protocol === 'http:') &&
-            (url.username || url.password)
-        ) {
-            return undefined
-        }
-        return url.toString()
-    } catch {
-        return undefined
-    }
+    if (typeof value !== 'string') return undefined
+    const url = value.trim()
+    if (!url || url.length > 2048 || /[\u0000-\u001f\u007f\s]/.test(url)) return undefined
+    if (/^mailto:[^\s]+$/i.test(url)) return url
+    const match = url.match(/^https?:\/\/([^/?#]+)/i)
+    if (!match) return undefined
+    const authority = match[1]
+    if (authority.includes('@') || authority.startsWith(':')) return undefined
+    return url
 }
 
 const safeImageSource = (value: unknown) => {
@@ -56,6 +51,13 @@ const safeImageSource = (value: unknown) => {
         return value
     const url = safeExternalURL(value)
     return url?.startsWith('https://') || url?.startsWith('http://') ? url : undefined
+}
+
+// Some image hosts reject requests without a browser-like User-Agent or Accept header.
+const imageHeaders = {
+    'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
 }
 
 const MarkdownImage = ({ node, styles }: { node: any; styles: any }) => {
@@ -98,7 +100,7 @@ const MarkdownImage = ({ node, styles }: { node: any; styles: any }) => {
             }}
             style={{ width: imageWidth, aspectRatio: aspectRatio }}>
             <Image
-                source={{ uri: src }}
+                source={{ uri: src, headers: src.startsWith('data:') ? undefined : imageHeaders }}
                 style={[styles.image, { width: '100%', height: '100%' }]}
                 contentFit="contain"
                 onLoad={(event) =>
