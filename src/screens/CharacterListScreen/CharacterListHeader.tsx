@@ -1,9 +1,8 @@
 import { count, eq, notInArray } from 'drizzle-orm'
 import { useFocusEffect } from 'expo-router'
-import { ReactNode, useCallback, useMemo } from 'react'
+import { ReactNode, useCallback, useMemo, useState } from 'react'
 import { BackHandler, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useMMKVBoolean } from 'react-native-mmkv'
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated'
 import { useShallow } from 'zustand/react/shallow'
 
 import ThemedButton from '@components/buttons/ThemedButton'
@@ -95,6 +94,13 @@ const CharacterListHeader: React.FC<CharacterListHeaderProps> = ({ resultCount, 
     const styles = useStyles()
     const [showTags, setShowTags] = useMMKVBoolean(AppSettings.ShowTags)
     const hiddenTags = TagHider.useHiddenTags()
+    // Collapsed by default so the results stay visible above the keyboard while typing.
+    const [showFilters, setShowFilters] = useState(false)
+    const activeFilterCount =
+        (searchScope !== 'all' ? 1 : 0) +
+        (chatFilter !== 'all' ? 1 : 0) +
+        (favoriteFilter !== 'all' ? 1 : 0) +
+        tagFilter.length
     const hasFilters =
         !!textFilter.trim() ||
         tagFilter.length > 0 ||
@@ -205,112 +211,142 @@ const CharacterListHeader: React.FC<CharacterListHeaderProps> = ({ resultCount, 
                 </View>
             </View>
 
-            <Animated.View layout={LinearTransition}>
-                {showSearch && (
-                    <Animated.View
-                        entering={FadeIn.delay(100)}
-                        exiting={FadeOut}
-                        style={styles.searchPanel}>
+            {showSearch && (
+                <View style={styles.searchPanel}>
+                    <View style={styles.searchRow}>
                         <ThemedTextInput
-                            label="Search characters"
-                            containerStyle={{ flex: 0 }}
+                            containerStyle={{ flex: 1 }}
                             value={textFilter}
                             onChangeText={setTextFilter}
-                            placeholder="Name, creator, card text, or tag..."
+                            placeholder="Search name, creator, card text, tag..."
+                            autoFocus={!textFilter}
+                            autoCorrect={false}
+                            autoCapitalize="none"
+                            returnKeyType="search"
                         />
-
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.filterRow}>
-                            {scopeOptions.map((option) => (
-                                <FilterButton
-                                    key={option.value}
-                                    active={searchScope === option.value}
-                                    onPress={() => setSearchScope(option.value)}>
-                                    {option.label}
-                                </FilterButton>
-                            ))}
-                        </ScrollView>
-
-                        <View>
-                            <Text style={styles.sectionLabel}>Chats</Text>
-                            <ScrollView
-                                horizontal
-                                showsHorizontalScrollIndicator={false}
-                                contentContainerStyle={styles.filterRow}>
-                                {chatOptions.map((option) => (
-                                    <FilterButton
-                                        key={option.value}
-                                        active={chatFilter === option.value}
-                                        onPress={() => setChatFilter(option.value)}>
-                                        {option.label}
-                                    </FilterButton>
-                                ))}
-                            </ScrollView>
-                        </View>
-
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.filterRow}>
-                            {favoriteOptions.map((option) => (
-                                <FilterButton
-                                    key={option.value}
-                                    active={favoriteFilter === option.value}
-                                    onPress={() => setFavoriteFilter(option.value)}>
-                                    {option.label}
-                                </FilterButton>
-                            ))}
-                        </ScrollView>
-
-                        {data.length > 0 && (
-                            <StringArrayEditor
-                                containerStyle={tagEditorStyle}
-                                suggestions={tagSuggestions}
-                                label="Filter by tags"
-                                value={tagFilter}
-                                setValue={setTagFilter}
-                                placeholder="Add tags..."
-                                filterOnly
-                                showSuggestionsOnEmpty
+                        {!!textFilter && (
+                            <ThemedButton
+                                accessibilityLabel="Clear search text"
+                                iconName="close"
+                                variant="tertiary"
+                                onPress={() => setTextFilter('')}
                             />
                         )}
+                        <ThemedButton
+                            accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'}
+                            accessibilityState={{ expanded: showFilters }}
+                            iconName="filter"
+                            variant="tertiary"
+                            onPress={() => setShowFilters(!showFilters)}
+                            iconStyle={{
+                                color:
+                                    showFilters || activeFilterCount > 0
+                                        ? color.primary._500
+                                        : color.text._700,
+                            }}
+                        />
+                    </View>
 
-                        {tagFilter.length > 1 && (
+                    {showFilters && (
+                        <>
                             <ScrollView
                                 horizontal
                                 showsHorizontalScrollIndicator={false}
                                 contentContainerStyle={styles.filterRow}>
-                                {tagMatchOptions.map((option) => (
+                                {scopeOptions.map((option) => (
                                     <FilterButton
                                         key={option.value}
-                                        active={tagMatch === option.value}
-                                        onPress={() => setTagMatch(option.value)}>
+                                        active={searchScope === option.value}
+                                        onPress={() => setSearchScope(option.value)}>
                                         {option.label}
                                     </FilterButton>
                                 ))}
                             </ScrollView>
-                        )}
 
-                        <View style={styles.resultRow}>
-                            <Text style={styles.resultText}>
-                                {loadedCount < resultCount
-                                    ? `${resultCount} results, ${loadedCount} loaded`
-                                    : `${resultCount} result${resultCount === 1 ? '' : 's'}`}
-                            </Text>
-                            {hasFilters && (
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    onPress={clearFilters}
-                                    style={styles.clearButton}>
-                                    <Text style={styles.clearText}>Clear filters</Text>
-                                </TouchableOpacity>
+                            <View>
+                                <Text style={styles.sectionLabel}>Chats</Text>
+                                <ScrollView
+                                    horizontal
+                                    showsHorizontalScrollIndicator={false}
+                                    contentContainerStyle={styles.filterRow}>
+                                    {chatOptions.map((option) => (
+                                        <FilterButton
+                                            key={option.value}
+                                            active={chatFilter === option.value}
+                                            onPress={() => setChatFilter(option.value)}>
+                                            {option.label}
+                                        </FilterButton>
+                                    ))}
+                                </ScrollView>
+                            </View>
+
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.filterRow}>
+                                {favoriteOptions.map((option) => (
+                                    <FilterButton
+                                        key={option.value}
+                                        active={favoriteFilter === option.value}
+                                        onPress={() => setFavoriteFilter(option.value)}>
+                                        {option.label}
+                                    </FilterButton>
+                                ))}
+                            </ScrollView>
+
+                            {data.length > 0 && (
+                                <StringArrayEditor
+                                    containerStyle={tagEditorStyle}
+                                    suggestions={tagSuggestions}
+                                    label="Filter by tags"
+                                    value={tagFilter}
+                                    setValue={setTagFilter}
+                                    placeholder="Add tags..."
+                                    filterOnly
+                                    showSuggestionsOnEmpty
+                                />
                             )}
-                        </View>
-                    </Animated.View>
-                )}
-            </Animated.View>
+
+                            {tagFilter.length > 1 && (
+                                <ScrollView
+                                    horizontal
+                                    showsHorizontalScrollIndicator={false}
+                                    contentContainerStyle={styles.filterRow}>
+                                    {tagMatchOptions.map((option) => (
+                                        <FilterButton
+                                            key={option.value}
+                                            active={tagMatch === option.value}
+                                            onPress={() => setTagMatch(option.value)}>
+                                            {option.label}
+                                        </FilterButton>
+                                    ))}
+                                </ScrollView>
+                            )}
+                        </>
+                    )}
+
+                    <View style={styles.resultRow}>
+                        <Text style={styles.resultText}>
+                            {loadedCount < resultCount
+                                ? `${resultCount} results, ${loadedCount} loaded`
+                                : `${resultCount} result${resultCount === 1 ? '' : 's'}`}
+                        </Text>
+                        {activeFilterCount > 0 && !showFilters && (
+                            <Text style={styles.resultText}>
+                                {activeFilterCount} filter{activeFilterCount === 1 ? '' : 's'}
+                            </Text>
+                        )}
+                        {hasFilters && (
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                onPress={clearFilters}
+                                style={styles.clearButton}>
+                                <Text style={styles.clearText}>Clear filters</Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </View>
+            )}
         </>
     )
 }
@@ -346,6 +382,11 @@ const useStyles = () => {
             paddingHorizontal: spacing.m,
             paddingBottom: spacing.m,
             rowGap: spacing.m,
+        },
+        searchRow: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            columnGap: spacing.s,
         },
         filterRow: {
             columnGap: spacing.s,

@@ -1,6 +1,6 @@
-import { FlashList } from '@shopify/flash-list'
+import { FlashList, FlashListRef } from '@shopify/flash-list'
 import { usePathname } from 'expo-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -31,6 +31,7 @@ const CharacterList: React.FC = () => {
     const [importProgress, setImportProgress] = useState<CharacterImportProgress>()
     const [pages, setPages] = useState(1)
     const [debouncedTextFilter, setDebouncedTextFilter] = useState('')
+    const listRef = useRef<FlashListRef<CharInfo>>(null)
     const {
         searchType,
         searchOrder,
@@ -62,6 +63,7 @@ const CharacterList: React.FC = () => {
 
     useEffect(() => {
         setPages(1)
+        listRef.current?.scrollToOffset({ offset: 0, animated: false })
     }, [
         searchType,
         searchOrder,
@@ -184,7 +186,11 @@ const CharacterList: React.FC = () => {
 
             <View style={{ flex: 1 }}>
                 <FlashList
+                    ref={listRef}
                     showsVerticalScrollIndicator={false}
+                    // One tap opens a result while the search keyboard is up.
+                    keyboardShouldPersistTaps="handled"
+                    keyboardDismissMode="on-drag"
                     contentContainerStyle={{ paddingBottom: spacing.xl }}
                     data={characterList}
                     extraData={nowLoading}
