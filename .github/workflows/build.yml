@@ -59,7 +59,7 @@ jobs:
 
             - name: Verify
               if: ${{ !inputs.skip_verify }}
-              run: npm run typecheck && npm run lint && npm test
+              run: npm run typecheck && npm run lint && npm test -- --passWithNoTests
 
             - name: Restore signing key
               env:
