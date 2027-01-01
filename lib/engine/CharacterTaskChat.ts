@@ -24,7 +24,9 @@ const ROLEPLAY_CHAR_TOKEN = '__CHATTERUI_LITERAL_ROLEPLAY_CHAR__'
 const ROLEPLAY_USER_TOKEN = '__CHATTERUI_LITERAL_ROLEPLAY_USER__'
 
 export const protectRoleplayMacros = (text: string) =>
-    text.replaceAll('{{char}}', ROLEPLAY_CHAR_TOKEN).replaceAll('{{user}}', ROLEPLAY_USER_TOKEN)
+    text
+        .replace(/\{\{char\}\}/gi, ROLEPLAY_CHAR_TOKEN)
+        .replace(/\{\{user\}\}/gi, ROLEPLAY_USER_TOKEN)
 
 export const restoreRoleplayMacros = (text: string) =>
     text.replaceAll(ROLEPLAY_CHAR_TOKEN, '{{char}}').replaceAll(ROLEPLAY_USER_TOKEN, '{{user}}')

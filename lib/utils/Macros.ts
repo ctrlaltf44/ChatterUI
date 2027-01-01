@@ -24,13 +24,23 @@ const getDefaultMacros = () => {
     return rules
 }
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Macros match regardless of case, like SillyTavern: {{User}}, {{CHAR}}, {{Time}}.
+const toCaseInsensitive = (macro: string | RegExp) => {
+    if (typeof macro === 'string') return new RegExp(escapeRegExp(macro), 'gi')
+    const flags = new Set([...macro.flags, 'g', 'i'])
+    return new RegExp(macro.source, [...flags].join(''))
+}
+
 export const replaceMacroBase = (
     text: string,
     options: ReplaceMacroOptions = { extraMacros: [] }
 ) => {
     let newtext: string = text
     const rules = [...getDefaultMacros(), ...(options?.extraMacros ?? [])]
-    for (const rule of rules) newtext = newtext.replaceAll(rule.macro, rule.value)
+    for (const rule of rules)
+        newtext = newtext.replace(toCaseInsensitive(rule.macro), () => rule.value)
     newtext = applyMacroFunctions(newtext, {
         variables: MacroVariables,
         pickSeed: `${MacroVariables.scopeId ?? ''}`,

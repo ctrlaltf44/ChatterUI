@@ -1044,7 +1044,9 @@ const replaceCharacterTaskPromptVariables = (
     const literalCharMacro = '__CHATTERUI_LITERAL_CHAR_MACRO__'
     const literalUserMacro = '__CHATTERUI_LITERAL_USER_MACRO__'
     return replacePromptVariables(
-        prompt.replaceAll('{{char}}', literalCharMacro).replaceAll('{{user}}', literalUserMacro),
+        prompt
+            .replace(/\{\{char\}\}/gi, literalCharMacro)
+            .replace(/\{\{user\}\}/gi, literalUserMacro),
         values
     )
         .replaceAll(literalCharMacro, '{{char}}')

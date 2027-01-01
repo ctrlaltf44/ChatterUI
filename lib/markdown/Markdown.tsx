@@ -23,6 +23,7 @@ import { Logger } from '@lib/state/Logger'
 import { Theme } from '@lib/theme/ThemeManager'
 import { normalizeChatterUIThinkingFormats } from '@lib/utils/SillyTavernPreset'
 
+import htmlPlugin from './MarkdownHtmlPlugin'
 import latexPlugin from './MarkdownLatexPlugin'
 import doubleQuotePlugin from './MarkdownQuotePlugin'
 import thinkPlugin from './MarkdownThinkPlugin'
@@ -139,6 +140,7 @@ const confirmExternalURL = (href: string) => {
 
 export namespace MarkdownStyle {
     export const Rules = MarkdownIt({ typographer: true })
+        .use(htmlPlugin)
         .use(thinkPlugin)
         .use(doubleQuotePlugin)
         .use(latexPlugin)
@@ -268,6 +270,7 @@ export namespace MarkdownStyle {
         const { markdown, rules, style } = useMemo(
             () => ({
                 markdown: MarkdownIt({ typographer: true })
+                    .use(htmlPlugin)
                     .use(thinkPlugin, { tags: buildThinkTags(thinkingFormats) })
                     .use(doubleQuotePlugin)
                     .use(latexPlugin),
